@@ -75,6 +75,7 @@ fn desktop_identifier() -> &'static str {
 }
 
 fn main() {
+    launch_config::sanitize_webview_env();
     let fw_args = parse_fw_args();
     let launch = match launch_config::init() {
         Ok(config) => config,
@@ -84,10 +85,13 @@ fn main() {
         }
     };
     let desktop_identifier = launch.desktop_identifier(desktop_identifier());
-    if let Err(error) = launch.configure_webview_dir() {
-        eprintln!("[everything] {error}");
-        std::process::exit(1);
-    }
+    let webview_data_dir = match launch.prepare_webview_data_dir() {
+        Ok(dir) => dir,
+        Err(error) => {
+            eprintln!("[everything] {error}");
+            std::process::exit(1);
+        }
+    };
     if single_instance::forward_to_existing_instance(&fw_args, &desktop_identifier) {
         return;
     }
@@ -122,6 +126,7 @@ fn main() {
             fw_launch_info
         ])
         .setup(move |app| {
+            fw_window::create_main_window(app.handle(), Some(&webview_data_dir))?;
             let window = app
                 .get_webview_window("main")
                 .expect("main window not found");

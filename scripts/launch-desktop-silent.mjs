@@ -4,8 +4,9 @@
 // 在 eucli-inst 托管的隔离租约内：
 //   1. 把源应用目录完整复制到 <tempDir>/app，绝不修改源 app_dir；
 //   2. 用 JSON.stringify 写入隔离 launch.local.json（实例名 + 租约 data 目录）；
-//   3. 以 --fw-launched --fw-action hide 静默拉起 everything.exe，并注入
-//      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS 暴露动态 CDP 端口；
+//   3. 以 --fw-launched --fw-action hide 静默拉起 everything.exe，注入
+//      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS 暴露动态 CDP 端口，并注入污染的
+//      WEBVIEW2_USER_DATA_FOLDER（<tempDir>/poison-webview2-env）以验证进程级隔离；
 //   4. 收到 SIGINT / SIGTERM 或子进程退出时，用 taskkill /T /F 回收进程树。
 //
 // 纯 Node ESM，零第三方依赖；所有路径均来自环境变量。
@@ -96,11 +97,15 @@ function main() {
   process.on('SIGINT', () => shutdown('SIGINT', 0))
   process.on('SIGTERM', () => shutdown('SIGTERM', 0))
 
+  const poisonWebView2Dir = path.join(tempDir, 'poison-webview2-env')
+  fs.rmSync(poisonWebView2Dir, { recursive: true, force: true })
+
   child = spawn(exePath, ['--fw-launched', '--fw-action', 'hide'], {
     cwd: runDir,
     env: {
       ...process.env,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
+      WEBVIEW2_USER_DATA_FOLDER: poisonWebView2Dir,
     },
     stdio: ['ignore', 'inherit', 'inherit'],
     windowsHide: true,

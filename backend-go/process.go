@@ -3,12 +3,44 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
 )
 
-const externalCommandGrace = 1500 * time.Millisecond
+const (
+	externalCommandGrace      = 1500 * time.Millisecond
+	webview2UserDataFolderEnv = "WEBVIEW2_USER_DATA_FOLDER"
+)
+
+func sanitizeProcessWebViewEnv() {
+	_ = os.Unsetenv(webview2UserDataFolderEnv)
+}
+
+func sanitizedChildEnv(environ []string) []string {
+	filtered := make([]string, 0, len(environ))
+	for _, entry := range environ {
+		key, _, hasValue := strings.Cut(entry, "=")
+		if hasValue && strings.EqualFold(key, webview2UserDataFolderEnv) {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return filtered
+}
+
+func newSanitizedCommand(name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	cmd.Env = sanitizedChildEnv(os.Environ())
+	return cmd
+}
+
+func newSanitizedCommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = sanitizedChildEnv(os.Environ())
+	return cmd
+}
 
 func runCommandOutput(timeout time.Duration, name string, args ...string) (string, error) {
 	return runCommandOutputContext(context.Background(), timeout, name, args...)
@@ -27,7 +59,7 @@ func runCommandOutputContext(parent context.Context, timeout time.Duration, name
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := newSanitizedCommandContext(ctx, name, args...)
 	output, err := cmd.CombinedOutput()
 	text := string(output)
 	message := strings.TrimSpace(text)

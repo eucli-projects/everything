@@ -78,6 +78,7 @@ fn spawn_backend_child(
     data_dir::ensure_writable_dir(&data_dir)?;
 
     let mut cmd = Command::new(resolve_backend_sidecar(app)?);
+    cmd.env_remove(crate::launch_config::WEBVIEW2_USER_DATA_FOLDER_ENV);
     cmd.env("FW_APP_SESSION_TOKEN", session_token);
     cmd.env("FW_APP_DATA_DIR", &data_dir);
     cmd.env("FW_APP_PACKAGE_DIR", resolve_package_dir(app)?);
@@ -231,6 +232,7 @@ pub(crate) fn stop_everything_runtime(app: &tauri::AppHandle) {
     }
     let identity = everything_identity();
     let _ = std::process::Command::new(exe)
+        .env_remove(crate::launch_config::WEBVIEW2_USER_DATA_FOLDER_ENV)
         .args(["-instance", identity.instance_name.as_str(), "-exit"])
         .status();
 }

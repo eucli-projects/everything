@@ -181,11 +181,16 @@ const RESIDUAL_PROCESS_SCRIPT = [
 
 const WEBVIEW2_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
-  '$dataDir = [System.IO.Path]::GetFullPath($env:VERIFY_DATA_DIR)',
-  '$matches = @(Get-CimInstance Win32_Process -Filter "Name = \'msedgewebview2.exe\'" | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($dataDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })',
+  '$webview2Dir = [System.IO.Path]::GetFullPath($env:VERIFY_WEBVIEW2_DIR)',
+  '$poisonDir = [System.IO.Path]::GetFullPath($env:VERIFY_POISON_WEBVIEW2_DIR)',
+  '$all = @(Get-CimInstance Win32_Process -Filter "Name = \'msedgewebview2.exe\'")',
+  '$matches = @($all | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($webview2Dir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })',
+  '$poisonMatches = @($all | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($poisonDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })',
   '[pscustomobject]@{',
   '  count = $matches.Count',
   '  commandLines = @($matches | ForEach-Object { $_.CommandLine } | Select-Object -First 5)',
+  '  poisonCount = $poisonMatches.Count',
+  '  poisonCommandLines = @($poisonMatches | ForEach-Object { $_.CommandLine } | Select-Object -First 5)',
   '} | ConvertTo-Json -Depth 4 -Compress',
 ].join('\n')
 
@@ -373,14 +378,31 @@ async function verifyHiddenWindows(runDir) {
   return payload
 }
 
-async function verifyWebView2Processes(dataDir) {
+async function verifyWebView2Processes(dataDir, tempDir) {
+  const expectedWebView2Dir = path.join(dataDir, 'webview2')
+  const poisonWebView2Dir = path.join(tempDir, 'poison-webview2-env')
   const result = await waitForCondition('WebView2 进程命令行隔离', async () => {
-    const stdout = runPowerShell('WebView2 进程核验', WEBVIEW2_SCRIPT, { VERIFY_DATA_DIR: dataDir })
+    const stdout = runPowerShell('WebView2 进程核验', WEBVIEW2_SCRIPT, {
+      VERIFY_WEBVIEW2_DIR: expectedWebView2Dir,
+      VERIFY_POISON_WEBVIEW2_DIR: poisonWebView2Dir,
+    })
     const payload = JSON.parse(stdout)
     return { ok: Number(payload?.count || 0) > 0, payload }
   }, 30_000)
-  assertCheck(result.payload.count > 0, `未找到指向租约 ${dataDir} 的 msedgewebview2.exe`)
-  return result.payload
+  assertCheck(result.payload.count > 0, `未找到指向租约 ${expectedWebView2Dir} 的 msedgewebview2.exe`)
+  assertCheck(
+    Number(result.payload.poisonCount || 0) === 0,
+    `msedgewebview2.exe 命中了被污染的 WEBVIEW2_USER_DATA_FOLDER（${poisonWebView2Dir}）：${JSON.stringify(result.payload.poisonCommandLines)}`
+  )
+  const poisonDirExists = fs.existsSync(poisonWebView2Dir)
+  assertCheck(!poisonDirExists, `被污染的 WEBVIEW2_USER_DATA_FOLDER 目录不应被创建：${poisonWebView2Dir}`)
+  assertCheck(fs.existsSync(expectedWebView2Dir), `期望的 WebView2 数据目录不存在：${expectedWebView2Dir}`)
+  return {
+    ...result.payload,
+    expectedDir: expectedWebView2Dir,
+    poisonDir: poisonWebView2Dir,
+    poisonDirExists,
+  }
 }
 
 function queryResidualProcesses(runDir, dataDir) {
@@ -714,8 +736,8 @@ async function runInner() {
     const windowReport = await verifyHiddenWindows(runDir)
     record('Win32 静默隐藏窗口', `visible=${windowReport.visibleAppWindowCount} tauriVisible=${windowReport.tauriWindowVisible}`)
 
-    const webview2 = await verifyWebView2Processes(dataDir)
-    record('WebView2 命令行隔离', `count=${webview2.count}`)
+    const webview2 = await verifyWebView2Processes(dataDir, tempDir)
+    record('WebView2 命令行隔离', `count=${webview2.count} poisonCount=${webview2.poisonCount} poisonDirExists=${webview2.poisonDirExists}`)
 
     const opened = await openCdpSession(leaseId, cdpPort, evidenceDir)
     cdpSession = opened.session
@@ -896,6 +918,9 @@ async function runOuter(options) {
   assertCheck(Number.isInteger(cdpPort) && cdpPort > 0, `报告缺少 CDP 端口：${report?.cdp?.port}`)
   assertCheck(report?.window?.visibleAppWindowCount === 0, '报告显示存在可见应用窗口')
   assertCheck(report?.window?.tauriWindowVisible === false, '报告显示 Tauri Window 可见')
+  assertCheck(Number(report?.webview2?.count || 0) > 0, '报告缺少指向租约 webview2 目录的 msedgewebview2.exe')
+  assertCheck(Number(report?.webview2?.poisonCount || 0) === 0, '报告显示 msedgewebview2.exe 命中了污染的 WEBVIEW2_USER_DATA_FOLDER')
+  assertCheck(report?.webview2?.poisonDirExists === false, '报告显示 poison-webview2-env 目录被创建')
   assertCheck(report?.runtime?.tauriInternals === true, '报告缺少 __TAURI_INTERNALS__ 断言')
   assertCheck(report?.runtime?.consoleErrors === 0, '报告 console error 不为 0')
   assertCheck(Array.isArray(report?.runtime?.exceptions) && report.runtime.exceptions.length === 0, '报告存在未捕获异常')

@@ -18,6 +18,7 @@ import (
 )
 
 func main() {
+	sanitizeProcessWebViewEnv()
 	if err := run(); err != nil {
 		log.Printf("fatal %v", err)
 		os.Exit(1)
@@ -25,6 +26,7 @@ func main() {
 }
 
 func run() error {
+	sanitizeProcessWebViewEnv()
 	token := strings.TrimSpace(os.Getenv("FW_APP_SESSION_TOKEN"))
 	if token == "" {
 		return errors.New("everything backend missing FW_APP_SESSION_TOKEN")
