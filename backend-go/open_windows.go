@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"os/exec"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -53,7 +52,7 @@ func openFileWithDefaultApp(path string) error {
 }
 
 func revealFileInExplorer(path string) error {
-	return exec.Command("explorer.exe", windowsExplorerSelectArgs(path)...).Start()
+	return newSanitizedCommand("explorer.exe", windowsExplorerSelectArgs(path)...).Start()
 }
 
 func copyPathToClipboard(path string) error {

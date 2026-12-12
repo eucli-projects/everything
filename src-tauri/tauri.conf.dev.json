@@ -12,6 +12,8 @@
   "app": {
     "windows": [
       {
+        "label": "main",
+        "create": false,
         "title": "Everything Dev",
         "width": 1040,
         "height": 680,

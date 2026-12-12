@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -451,7 +450,7 @@ func minDuration(a, b time.Duration) time.Duration {
 }
 
 func runDetached(name string, args ...string) error {
-	cmd := exec.Command(name, args...)
+	cmd := newSanitizedCommand(name, args...)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

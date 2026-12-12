@@ -619,6 +619,51 @@ func TestWindowsExplorerSelectArgsSeparatePathFromSwitch(t *testing.T) {
 	}
 }
 
+func TestSanitizedChildEnvStripsWebView2UserDataFolder(t *testing.T) {
+	input := []string{
+		"PATH=C:\\Windows\\System32",
+		"WEBVIEW2_USER_DATA_FOLDER=C:\\poison\\upper",
+		"webview2_user_data_folder=C:\\poison\\lower",
+		"FW_APP_DATA_DIR=C:\\data",
+		"=C:=C:\\work",
+	}
+	filtered := sanitizedChildEnv(input)
+	if len(filtered) != 3 {
+		t.Fatalf("filtered env len = %d, want 3 (%v)", len(filtered), filtered)
+	}
+	for _, entry := range filtered {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.EqualFold(key, webview2UserDataFolderEnv) {
+			t.Fatalf("filtered env must not contain %s: %v", webview2UserDataFolderEnv, filtered)
+		}
+	}
+	if filtered[0] != "PATH=C:\\Windows\\System32" || filtered[1] != "FW_APP_DATA_DIR=C:\\data" || filtered[2] != "=C:=C:\\work" {
+		t.Fatalf("unexpected filtered env entries: %v", filtered)
+	}
+
+	t.Setenv(webview2UserDataFolderEnv, filepath.Join(t.TempDir(), "poison-child"))
+	cmd := newSanitizedCommand("explorer.exe")
+	for _, entry := range cmd.Env {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.EqualFold(key, webview2UserDataFolderEnv) {
+			t.Fatalf("child command env leaked %s: %s", webview2UserDataFolderEnv, entry)
+		}
+	}
+}
+
+func TestSanitizeProcessWebViewEnvUnsetsInheritedVariable(t *testing.T) {
+	poison := filepath.Join(t.TempDir(), "poison-webview2")
+	t.Setenv(webview2UserDataFolderEnv, poison)
+	if got, ok := os.LookupEnv(webview2UserDataFolderEnv); !ok || got != poison {
+		t.Fatalf("expected %s=%q before sanitize, got %q (ok=%v)", webview2UserDataFolderEnv, poison, got, ok)
+	}
+
+	sanitizeProcessWebViewEnv()
+	if got, ok := os.LookupEnv(webview2UserDataFolderEnv); ok {
+		t.Fatalf("expected %s to be unset after sanitize, got %q", webview2UserDataFolderEnv, got)
+	}
+}
+
 func testService(t *testing.T) *service {
 	t.Helper()
 	identity, err := identityForChannel(channelRelease)
