@@ -5,11 +5,13 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -96,26 +98,8 @@ func (svc *service) search(ctx context.Context, params json.RawMessage) (searchR
 }
 
 func runEverythingSearchCSV(ctx context.Context, timeout time.Duration, esPath string, instance string, query string, limit int, scopePath string) (string, error) {
-	file, err := os.CreateTemp("", "everything-search-*.csv")
-	if err != nil {
-		return "", fmt.Errorf("create Everything search export failed: %w", err)
-	}
-	csvPath := file.Name()
-	if err := file.Close(); err != nil {
-		_ = os.Remove(csvPath)
-		return "", fmt.Errorf("close Everything search export failed: %w", err)
-	}
-	defer func() { _ = os.Remove(csvPath) }()
-
-	args := everythingSearchArgs(instance, query, limit, csvPath, scopePath)
-	if _, err := runCommandOutputContext(ctx, timeout, esPath, args...); err != nil {
-		return "", err
-	}
-	content, err := os.ReadFile(csvPath)
-	if err != nil {
-		return "", fmt.Errorf("read Everything search export failed: %w", err)
-	}
-	return string(content), nil
+	args := everythingSearchArgs(instance, query, limit, scopePath)
+	return runCommandOutputContext(ctx, timeout, esPath, args...)
 }
 
 func isEverythingIPCNotFound(message string) bool {
@@ -123,17 +107,19 @@ func isEverythingIPCNotFound(message string) bool {
 	return strings.Contains(lower, "ipc window not found") || strings.Contains(lower, "error 8:")
 }
 
-func everythingSearchArgs(instance string, query string, limit int, csvPath string, scopePath string) []string {
+func everythingSearchArgs(instance string, query string, limit int, scopePath string) []string {
 	args := []string{
 		"-instance", instance,
 		"-timeout", strconv.FormatInt(timeoutMilliseconds(searchConnectTimeout), 10),
-		"-export-csv", csvPath,
-		"-utf8-bom",
+		// ES otherwise uses the console/system code page, which can lose Unicode names.
+		"-cp", "65001",
+		"-csv",
 		"-no-header",
 		"-name",
 		"-path-column",
 		"-size",
 		"-date-modified",
+		"-attributes",
 		"-n", strconv.Itoa(limit),
 	}
 	if strings.TrimSpace(scopePath) != "" {
@@ -155,34 +141,27 @@ func parseSearchCSV(text string) ([]searchResult, error) {
 }
 
 func parseSearchCSVContext(ctx context.Context, text string) ([]searchResult, error) {
-	text = strings.TrimPrefix(text, "\ufeff")
-	if strings.TrimSpace(text) == "" {
-		return []searchResult{}, nil
+	if !utf8.ValidString(text) {
+		return nil, fmt.Errorf("Everything search output must be UTF-8")
 	}
-	reader := csv.NewReader(strings.NewReader(text))
-	reader.FieldsPerRecord = -1
-	records, err := reader.ReadAll()
-	if err != nil {
-		return nil, fmt.Errorf("parse Everything search output failed: %w", err)
-	}
-	results := make([]searchResult, 0, len(records))
-	for _, record := range records {
+	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(text, "\ufeff")))
+	reader.FieldsPerRecord = 5
+	reader.ReuseRecord = true
+	results := make([]searchResult, 0)
+	for {
 		if ctx != nil && ctx.Err() != nil {
 			return nil, fmt.Errorf("Everything search canceled: %w", ctx.Err())
 		}
-		if len(record) < 4 {
-			return nil, fmt.Errorf("Everything search output column mismatch")
+		record, err := reader.Read()
+		if err == io.EOF {
+			break
 		}
-		name := record[0]
-		path := record[1]
+		if err != nil {
+			return nil, fmt.Errorf("parse Everything search output failed: %w", err)
+		}
+		name, path := record[0], record[1]
 		fullPath := filepath.Join(path, name)
-		kind := ""
-		if len(record) >= 5 {
-			kind = resultKindFromAttributes(record[4])
-		}
-		if kind == "" {
-			kind = resultKind(fullPath)
-		}
+		kind := resultKindFromAttributes(record[4])
 		results = append(results, searchResult{
 			Name:       name,
 			Path:       path,
@@ -198,20 +177,9 @@ func parseSearchCSVContext(ctx context.Context, text string) ([]searchResult, er
 func resultKindFromAttributes(attrs string) string {
 	trimmed := strings.TrimSpace(attrs)
 	if trimmed == "" {
-		return ""
-	}
-	if strings.ContainsAny(trimmed, "Dd") {
-		return "folder"
-	}
-	return "file"
-}
-
-func resultKind(path string) string {
-	info, err := os.Stat(path)
-	if err != nil {
 		return "unknown"
 	}
-	if info.IsDir() {
+	if strings.ContainsAny(trimmed, "Dd") {
 		return "folder"
 	}
 	return "file"

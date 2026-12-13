@@ -67,6 +67,7 @@ const RESUME_CHECK_INTERVAL_MS = 10_000
 const REQUEST_TIMEOUTS_BY_METHOD: Record<string, number> = {
   'everything.search': SEARCH_REQUEST_TIMEOUT_MS,
   'everything.setup.enableGlobal': LONG_REQUEST_TIMEOUT_MS,
+  'everything.setup.applyIndex': LONG_REQUEST_TIMEOUT_MS,
   'everything.runtime.restart': LONG_REQUEST_TIMEOUT_MS,
 }
 

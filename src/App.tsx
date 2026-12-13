@@ -23,6 +23,7 @@ import {
   type ExternalAccessState,
   type FwLaunchInfo,
   type HealthInfo,
+  type IndexSettings,
   type RuntimeStatus,
   type SearchResponse,
   type SearchResult,
@@ -320,17 +321,21 @@ export function App() {
     window.setTimeout(() => queryRef.current?.focus(), 0)
   }, [])
 
-  const pickSearchScope = React.useCallback(async () => {
-    const picked = await invoke<string | null>('pick_search_folder').catch(e => {
-      setError(errorMessage(e, '选择搜索文件夹失败'))
+  const pickFolder = React.useCallback(() => {
+    return invoke<string | null>('pick_search_folder').catch(e => {
+      setError(errorMessage(e, '选择文件夹失败'))
       return null
     })
+  }, [])
+
+  const pickSearchScope = React.useCallback(async () => {
+    const picked = await pickFolder()
     if (!picked) return
     setView('search')
     setSearchScopePath(picked)
     if (query.trim()) void runSearch({ scopePathOverride: picked })
     else window.setTimeout(() => queryRef.current?.focus(), 0)
-  }, [query, runSearch])
+  }, [pickFolder, query, runSearch])
 
   const clearSearchScope = React.useCallback(() => {
     setSearchScopePath('')
@@ -364,6 +369,24 @@ export function App() {
       setError(errorMessage(e, '启用 Everything 全局索引失败'))
     })
   }, [client, refreshBackendState, runOperation])
+
+  const applyIndex = React.useCallback(async (settings: IndexSettings) => {
+    if (!client || operation) return
+    await runOperation(UI_OPERATIONS.applyIndex, async () => {
+      // Invalidate earlier responses before switching to a different search scope.
+      searchRunIdRef.current += 1
+      setSearching(false)
+      setResults([])
+      setLastSearchedQuery('')
+      try {
+        const updated = await client.request<SetupInfo>('everything.setup.applyIndex', settings)
+        setSetup(updated)
+      } catch (e) {
+        setError(errorMessage(e, '应用索引设置失败'))
+      }
+      await refreshBackendState(client)
+    }).catch(e => setError(errorMessage(e, '刷新索引状态失败')))
+  }, [client, operation, refreshBackendState, runOperation])
 
   const restartRuntime = React.useCallback(async () => {
     if (!client) return
@@ -470,6 +493,8 @@ export function App() {
             searchLimitRange={{ min: SEARCH_LIMIT_MIN, max: SEARCH_LIMIT_MAX, step: SEARCH_LIMIT_STEP }}
             access={access}
             accessError={accessError}
+            onPickIndexFolder={pickFolder}
+            onApplyIndex={applyIndex}
             onEnableGlobal={enableGlobal}
             onRestartRuntime={restartRuntime}
             onSearchLimitChange={updateSearchLimit}

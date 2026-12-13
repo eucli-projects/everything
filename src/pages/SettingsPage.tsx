@@ -2,8 +2,9 @@ import * as React from 'react'
 import { channelLabel, modeLabel } from '../format'
 import { SettingsTabs, type SettingsTabItem } from '../components/SettingsTabs'
 import { TracklessSlider } from '../components/TracklessSlider'
+import { IndexSettingsPanel } from './IndexSettingsPanel'
 import { ExternalAccessPanel } from './ExternalAccessPanel'
-import type { DataDirStatus, ExternalAccessState, HealthInfo, SetupInfo } from '../types'
+import type { DataDirStatus, ExternalAccessState, HealthInfo, IndexSettings, SetupInfo } from '../types'
 
 type SettingsTab = 'index' | 'runtime' | 'search' | 'commands' | 'access'
 
@@ -33,6 +34,8 @@ type SettingsPageProps = {
   searchLimitRange: SearchLimitRange
   access: ExternalAccessState | null
   accessError: string | null
+  onPickIndexFolder: () => Promise<string | null>
+  onApplyIndex: (settings: IndexSettings) => Promise<void>
   onEnableGlobal: () => void
   onRestartRuntime: () => void
   onSearchLimitChange: (value: number) => void
@@ -71,6 +74,8 @@ export function SettingsPage(props: SettingsPageProps) {
     searchLimitRange,
     access,
     accessError,
+    onPickIndexFolder,
+    onApplyIndex,
     onEnableGlobal,
     onRestartRuntime,
     onSearchLimitChange,
@@ -92,7 +97,7 @@ export function SettingsPage(props: SettingsPageProps) {
       aria-labelledby={`everything-settings-tab-${tab}`}
       className="everything-settings-panel"
     >
-      {activeTab === tab ? content : null}
+      {activeTab === tab || tab === 'index' ? content : null}
     </div>
   )
 
@@ -112,6 +117,15 @@ export function SettingsPage(props: SettingsPageProps) {
               <button type="button" className="everything-setup-primary" onClick={onEnableGlobal} disabled={actionsDisabled}>{configured ? '确认全局索引' : '启用全局索引'}</button>
             </div>
           </article>
+          {setup?.configured && (
+            <IndexSettingsPanel
+              key={JSON.stringify(setup.state.index)}
+              state={setup.state}
+              disabled={actionsDisabled}
+              onPick={onPickIndexFolder}
+              onApply={onApplyIndex}
+            />
+          )}
         </div>
       ))}
 

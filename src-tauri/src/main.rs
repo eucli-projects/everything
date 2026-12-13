@@ -48,10 +48,12 @@ fn data_dir_status(
 
 #[tauri::command]
 fn pick_search_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    Ok(native_dialog::run_file_dialog(&app, |dialog| {
-        dialog.set_title("选择搜索范围文件夹").pick_folder()
-    })?
-    .map(|path| path.display().to_string()))
+    Ok(
+        native_dialog::run_file_dialog(&app, |dialog| {
+            dialog.set_title("选择文件夹").pick_folder()
+        })?
+        .map(|path| path.display().to_string()),
+    )
 }
 
 #[tauri::command]

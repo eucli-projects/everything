@@ -1,8 +1,7 @@
 import { spawn } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -95,8 +94,8 @@ function run(command, args, options = {}) {
       child.kill()
       reject(new Error(`command timed out: ${path.basename(command)} ${args.join(' ')}`))
     }, options.timeoutMs || TIMEOUT_MS)
-    child.stdout.on('data', chunk => { stdout += chunk.toString() })
-    child.stderr.on('data', chunk => { stderr += chunk.toString() })
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk })
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
     child.on('error', error => {
       clearTimeout(timer)
       reject(error)
@@ -122,20 +121,6 @@ async function sleep(ms) {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-async function removeTempDirWhenReleased(tempDir) {
-  let lastError = null
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    try {
-      await rm(tempDir, { recursive: true, force: true })
-      return
-    } catch (error) {
-      lastError = error
-      await sleep(125 * (attempt + 1))
-    }
-  }
-  throw lastError
-}
-
 function iniValue(value) {
   return String(value).replaceAll('\\', '\\\\')
 }
@@ -151,7 +136,10 @@ async function syncRuntimeBinaries() {
 
 async function writeRuntimeConfig() {
   await mkdir(RUNTIME_DIR, { recursive: true })
-  await writeFile(path.join(RUNTIME_DIR, 'Everything.ini'), [
+  // Respect any policy saved by the app. A smoke run must not reset exclusions.
+  const config = path.join(RUNTIME_DIR, 'Everything.ini')
+  if (existsSync(config)) return
+  await writeFile(config, [
     '[Everything]',
     'app_data=0',
     'run_as_admin=0',
@@ -160,9 +148,14 @@ async function writeRuntimeConfig() {
     'check_for_updates_on_startup=0',
     'allow_multiple_windows=0',
     'allow_http_server=0',
+    'index_size=1',
+    'index_date_modified=1',
+    'fast_path_sort=0',
+    'fast_size_sort=0',
+    'fast_date_modified_sort=0',
     `db_location=${iniValue(RUNTIME_DIR)}`,
     '',
-  ].join('\r\n'), 'utf8')
+  ].join('\r\n'), { encoding: 'utf8', flag: 'wx' })
 }
 
 function servicePathMatches(scOutput, expectedExe) {
@@ -195,8 +188,8 @@ async function waitForVersion(es) {
 }
 
 async function runResultSmoke(es) {
-  const { rows } = await runExportedSearch(es, ['everything.exe'])
-  if (rows.length === 0) throw new Error('Everything result smoke exported no rows')
+  const { rows } = await runPipedSearch(es, ['everything.exe'])
+  if (rows.length === 0) throw new Error('Everything result smoke returned no rows')
   return { query: 'everything.exe', count: rows.length, sample: rows[0] }
 }
 
@@ -204,43 +197,26 @@ async function runScopedResultSmoke(es) {
   const deadline = Date.now() + 20_000
   let lastRows = []
   while (Date.now() < deadline) {
-    const { rows } = await runExportedSearch(es, ['-path', BIN_DIR, 'Everything.exe'])
+    const { rows } = await runPipedSearch(es, ['-path', BIN_DIR, 'Everything.exe'])
     lastRows = rows
     if (rows.some(row => row.toLowerCase().includes(`"${BIN_DIR.toLowerCase()}"`))) {
       return { query: 'Everything.exe', scopePath: BIN_DIR, count: rows.length, sample: rows[0] }
     }
     await sleep(750)
   }
-  throw new Error(`Everything scoped result smoke exported no matching rows for ${BIN_DIR}. Last rows: ${lastRows.join(' | ')}`)
+  throw new Error(`Everything scoped result smoke returned no matching rows for ${BIN_DIR}. Last rows: ${lastRows.join(' | ')}`)
 }
 
-async function runExportedSearch(es, searchArgs) {
-  const tempDir = await mkdtemp(path.join(tmpdir(), `fast-window-everything-${CHANNEL}-smoke-`))
-  const exportPath = path.join(tempDir, 'results.csv')
-  try {
-    const search = await run(es, [
-      '-instance', INSTANCE,
-      '-timeout', '5000',
-      '-export-csv', exportPath,
-      '-utf8-bom',
-      '-no-header',
-      '-name',
-      '-path-column',
-      '-size',
-      '-date-modified',
-      '-n', '10',
-      ...searchArgs,
-    ], { cwd: BIN_DIR, timeoutMs: 15_000 })
-    if (search.code !== 0) {
-      throw new Error(`Everything result smoke failed: exit=${search.code} stdout=${search.stdout} stderr=${search.stderr}`)
-    }
-    const text = (await readFile(exportPath, 'utf8')).replace(/^\uFEFF/, '').trim()
-    if (!text) return { rows: [] }
-    const rows = text.split(/\r?\n/).filter(Boolean)
-    return { rows }
-  } finally {
-    await removeTempDirWhenReleased(tempDir)
+async function runPipedSearch(es, searchArgs) {
+  const search = await run(es, [
+    '-instance', INSTANCE, '-timeout', '5000', '-cp', '65001', '-csv', '-no-header',
+    '-name', '-path-column', '-size', '-date-modified', '-attributes',
+    '-n', '10', ...searchArgs,
+  ], { cwd: BIN_DIR, timeoutMs: 15_000 })
+  if (search.code !== 0) {
+    throw new Error(`Everything result smoke failed: exit=${search.code} stdout=${search.stdout} stderr=${search.stderr}`)
   }
+  return { rows: search.stdout.split(/\r?\n/).filter(Boolean) }
 }
 
 async function main() {

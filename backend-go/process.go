@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -60,9 +61,18 @@ func runCommandOutputContext(parent context.Context, timeout time.Duration, name
 	defer cancel()
 
 	cmd := newSanitizedCommandContext(ctx, name, args...)
-	output, err := cmd.CombinedOutput()
+	// Keep successful stdout (including CSV) separate from command diagnostics.
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
 	text := string(output)
-	message := strings.TrimSpace(text)
+	if err == nil && ctx.Err() == nil {
+		return text, nil
+	}
+	message := strings.TrimSpace(stderr.String())
+	if message == "" {
+		message = strings.TrimSpace(text)
+	}
 	if parent.Err() != nil {
 		return text, parent.Err()
 	}
@@ -72,13 +82,10 @@ func runCommandOutputContext(parent context.Context, timeout time.Duration, name
 		}
 		return text, fmt.Errorf("command timed out after %s", timeout)
 	}
-	if err != nil {
-		if message != "" {
-			return text, fmt.Errorf("%w: %s", err, message)
-		}
-		return text, err
+	if message != "" {
+		return text, fmt.Errorf("%w: %s", err, message)
 	}
-	return text, nil
+	return text, err
 }
 
 func commandTimeoutWithGrace(operationTimeout time.Duration) time.Duration {

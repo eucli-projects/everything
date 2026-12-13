@@ -38,7 +38,7 @@ func TestValidateVendorManifest(t *testing.T) {
 }
 
 func TestParseSearchCSV(t *testing.T) {
-	results, err := parseSearchCSV("file.txt,C:\\Temp,12,2026-01-02 03:04\n")
+	results, err := parseSearchCSV("file.txt,C:\\Temp,12,2026-01-02 03:04,A\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestParseSearchCSV(t *testing.T) {
 }
 
 func TestParseSearchCSVRemovesUTF8BOM(t *testing.T) {
-	results, err := parseSearchCSV("\ufeff\"@Danm龙 百变手鞠 2K.mp4\",\"D:\\edgedownload\\douyin\",10262384,2026/05/03 08:30\n")
+	results, err := parseSearchCSV("\ufeff\"@Danm龙 百变手鞠 2K.mp4\",\"D:\\edgedownload\\douyin\",10262384,2026/05/03 08:30,A\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestRuntimeConfigUsesGlobalIndexOnly(t *testing.T) {
 	if !containsAll(config, "app_data=0", "run_as_admin=0", "db_location=") {
 		t.Fatalf("runtime config missing global runtime settings:\n%s", config)
 	}
-	if strings.Contains(config, "folders=") || strings.Contains(config, "service_pipe_name") {
+	if strings.Contains(config, "\nfolders=") || strings.Contains(config, "service_pipe_name") {
 		t.Fatalf("runtime config must not include folder or custom pipe settings:\n%s", config)
 	}
 }
@@ -261,7 +261,7 @@ func TestEverythingVersionProbeTimeoutBudgetMatchesEsTimeout(t *testing.T) {
 }
 
 func TestEverythingSearchArgsUsePathColumn(t *testing.T) {
-	args := everythingSearchArgs("everything-test-instance", "everything.exe", 10, `C:\Temp\results.csv`, "")
+	args := everythingSearchArgs("everything-test-instance", "everything.exe", 10, "")
 	if !containsAll(strings.Join(args, "\n"), "-path-column", "everything.exe") {
 		t.Fatalf("search args missing expected path output column: %+v", args)
 	}
@@ -274,7 +274,7 @@ func TestEverythingSearchArgsUsePathColumn(t *testing.T) {
 
 func TestEverythingSearchArgsUseScopePathFilter(t *testing.T) {
 	scopePath := `D:\Projects`
-	args := everythingSearchArgs("everything-test-instance", "todo.md", 10, `C:\Temp\results.csv`, scopePath)
+	args := everythingSearchArgs("everything-test-instance", "todo.md", 10, scopePath)
 	joined := strings.Join(args, "\n")
 	if !containsAll(joined, "-path-column", "-path", scopePath, "todo.md") {
 		t.Fatalf("search args missing scoped search contract: %+v", args)
@@ -286,17 +286,12 @@ func TestEverythingSearchArgsUseScopePathFilter(t *testing.T) {
 	}
 }
 
-func TestEverythingSearchArgsExportUTF8CSV(t *testing.T) {
-	csvPath := `C:\Temp\results.csv`
-	args := everythingSearchArgs("everything-test-instance", "中文.mp4", 10, csvPath, "")
-	joined := strings.Join(args, "\n")
-	if !containsAll(joined, "-export-csv", csvPath, "-utf8-bom", "中文.mp4") {
-		t.Fatalf("search args missing UTF-8 export contract: %+v", args)
-	}
-	for _, arg := range args {
-		if arg == "-csv" {
-			t.Fatalf("search args must not read console CSV output: %+v", args)
-		}
+func TestEverythingSearchArgsReadFiveColumnsFromPipe(t *testing.T) {
+	args := everythingSearchArgs("everything-test-instance", "中文.mp4", 10, "")
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-cp 65001 -csv -no-header -name -path-column -size -date-modified -attributes -n 10 中文.mp4") ||
+		strings.Contains(joined, "-export") || strings.Contains(joined, "-utf8-bom") {
+		t.Fatalf("unexpected piped CSV contract: %v", args)
 	}
 }
 

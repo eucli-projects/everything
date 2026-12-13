@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -12,7 +11,7 @@ import (
 
 const (
 	runtimeBinDirName     = "runtime-bin"
-	runtimeReadyTimeout   = 30 * time.Second
+	runtimeReadyTimeout   = 210 * time.Second
 	runtimeProbeTimeout   = 5 * time.Second
 	runtimeStatusTimeout  = 1500 * time.Millisecond
 	runtimeProbeInterval  = 250 * time.Millisecond
@@ -75,7 +74,7 @@ func (svc *service) runtimeDatabasePath() string {
 }
 
 func (svc *service) startRuntimeLocked() error {
-	setup, _, err := svc.readSetupStateWithFlagLocked()
+	setup, saved, err := svc.readSetupStateWithFlagLocked()
 	if err != nil {
 		return err
 	}
@@ -89,23 +88,49 @@ func (svc *service) startRuntimeLocked() error {
 	if err := svc.syncRuntimeCLILocked(); err != nil {
 		return err
 	}
-	if err := svc.writeRuntimeConfigLocked(setup); err != nil {
-		return err
+	if !saved {
+		if err := svc.attachRuntimeFingerprintLocked(&setup); err != nil {
+			return err
+		}
 	}
 	if err := svc.serviceOps.EnsureRunning(svc.identity.ServiceName, svc.shutdownCh); err != nil {
 		return err
 	}
-	_ = svc.stopRuntimeLocked()
+	// Everything writes its INI on exit. The old process must finish before the
+	// replacement config is written, otherwise the new policy can be lost.
+	if err := svc.stopRuntimeLocked(); err != nil {
+		return err
+	}
+	if err := svc.writeRuntimeConfigLocked(setup); err != nil {
+		return err
+	}
+	if err := runDetached(svc.runtimeEverythingExePath(), svc.runtimeArgs(setup)...); err != nil {
+		return fmt.Errorf("start Everything runtime failed: %w", err)
+	}
+	if err := svc.waitRuntimeReadyLocked(); err != nil {
+		return err
+	}
+	if setup.PendingIndexUpdate != "" {
+		setup.PendingIndexUpdate = ""
+		setup.UpdatedAt = nowText()
+		if err := writeJSON(svc.setupPath(), setup); err != nil {
+			return fmt.Errorf("record applied index settings: %w", err)
+		}
+	}
+	return nil
+}
+
+func (svc *service) runtimeArgs(setup setupState) []string {
 	args := []string{
 		"-instance", svc.identity.InstanceName,
 		"-config", svc.runtimeConfigPath(),
 		"-db", svc.runtimeDatabasePath(),
 		"-startup",
 	}
-	if err := runDetached(svc.runtimeEverythingExePath(), args...); err != nil {
-		return fmt.Errorf("start Everything runtime failed: %w", err)
+	if setup.PendingIndexUpdate == pendingReindex {
+		args = append(args, "-reindex")
 	}
-	return svc.waitRuntimeReadyLocked()
+	return args
 }
 
 func (svc *service) restartRuntimeLocked() (runtimeStatus, error) {
@@ -117,26 +142,12 @@ func (svc *service) restartRuntimeLocked() (runtimeStatus, error) {
 }
 
 func (svc *service) restartRuntimeOnlyLocked() error {
-	_ = svc.stopRuntimeLocked()
 	err := svc.startRuntimeLocked()
 	if err != nil {
 		svc.runtimeStartupError = err.Error()
 		return err
 	}
 	svc.runtimeStartupError = ""
-	return nil
-}
-
-func (svc *service) stopRuntimeLocked() error {
-	if _, err := os.Stat(svc.runtimeEsExePath()); err == nil {
-		_, err := runCommandOutput(runtimeCommandTimeout, svc.runtimeEsExePath(), "-instance", svc.identity.InstanceName, "-exit")
-		if err == nil || isEverythingIPCNotFound(err.Error()) {
-			return nil
-		}
-	}
-	if _, err := runCommandOutput(runtimeCommandTimeout, svc.runtimeEverythingExePath(), "-instance", svc.identity.InstanceName, "-exit"); err != nil {
-		return fmt.Errorf("stop Everything runtime failed: %w", err)
-	}
 	return nil
 }
 
@@ -170,10 +181,15 @@ func (svc *service) waitRuntimeReadyLocked() error {
 			break
 		}
 		probeTimeout := minDuration(runtimeProbeTimeout, remaining)
-		if _, err := svc.everythingVersionLocked(probeTimeout); err == nil {
+		if ready, err := runtimeDatabaseReady(svc.identity.InstanceName, probeTimeout); err != nil {
+			lastErr = err
+		} else if ready {
+			if _, err := svc.everythingVersionLocked(probeTimeout); err != nil {
+				return err
+			}
 			return nil
 		} else {
-			lastErr = err
+			lastErr = fmt.Errorf("waiting for Everything to load the index")
 		}
 		if wait := minDuration(runtimeProbeInterval, time.Until(deadline)); wait > 0 {
 			if !waitRuntimeInterval(wait, svc.shutdownCh) {
@@ -219,24 +235,6 @@ func everythingVersionArgs(instance string, timeout time.Duration) []string {
 	return []string{"-instance", instance, "-timeout", strconv.FormatInt(timeoutMilliseconds(timeout), 10), "-get-everything-version"}
 }
 
-func (svc *service) writeRuntimeConfigLocked(setup setupState) error {
-	if err := os.MkdirAll(svc.runtimeDir(), 0o755); err != nil {
-		return err
-	}
-	lines := []string{
-		"[Everything]",
-		"app_data=0",
-		"run_as_admin=0",
-		"run_in_background=1",
-		"show_tray_icon=0",
-		"check_for_updates_on_startup=0",
-		"allow_multiple_windows=0",
-		"allow_http_server=0",
-		"db_location=" + iniValue(svc.runtimeDir()),
-	}
-	return os.WriteFile(svc.runtimeConfigPath(), []byte(strings.Join(lines, "\r\n")+"\r\n"), 0o644)
-}
-
 func (svc *service) syncRuntimeBinariesLocked() error {
 	if _, err := svc.validateVendorLocked(); err != nil {
 		return err
@@ -275,26 +273,16 @@ func (svc *service) installOrValidateGlobalServiceLocked() error {
 	if err := svc.syncRuntimeBinariesLocked(); err != nil {
 		return err
 	}
-	if err := svc.writeRuntimeConfigLocked(svc.defaultSetupState()); err != nil {
-		return err
-	}
 	exists, err := svc.serviceOps.Exists(svc.identity.ServiceName)
 	if err != nil {
 		return err
 	}
 	if exists {
-		if err := svc.validateGlobalServiceLocked(); err != nil {
-			return err
-		}
-		if err := svc.syncRuntimeCLILocked(); err != nil {
-			return err
-		}
-		if err := svc.writeRuntimeConfigLocked(svc.defaultSetupState()); err != nil {
-			return err
-		}
-		return svc.serviceOps.EnsureRunning(svc.identity.ServiceName, svc.shutdownCh)
+		return svc.validateGlobalServiceLocked()
 	}
-	_ = svc.stopRuntimeLocked()
+	if err := svc.stopRuntimeLocked(); err != nil {
+		return err
+	}
 	_, err = runCommandOutput(runtimeCommandTimeout, svc.runtimeEverythingExePath(),
 		"-instance", svc.identity.InstanceName,
 		"-install-service",
@@ -455,8 +443,4 @@ func runDetached(name string, args ...string) error {
 		return err
 	}
 	return cmd.Process.Release()
-}
-
-func iniValue(value string) string {
-	return strings.ReplaceAll(value, "\\", "\\\\")
 }

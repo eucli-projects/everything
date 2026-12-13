@@ -43,7 +43,16 @@ export type RuntimeStatus = {
   error?: string
 }
 
+export type IndexSettings = {
+  fastPathSort: boolean
+  fastSizeSort: boolean
+  fastDateModifiedSort: boolean
+  excludedFolders: string[]
+}
+
 export type SetupState = {
+  index: IndexSettings
+  pendingIndexUpdate: '' | 'restart' | 'reindex'
   schemaVersion: number
   mode: SetupMode
   instanceName: string

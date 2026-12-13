@@ -130,6 +130,10 @@ func (svc *service) dispatch(ctx context.Context, method string, params json.Raw
 		svc.mu.Lock()
 		defer svc.mu.Unlock()
 		return svc.enableGlobalSetupLocked()
+	case "everything.setup.applyIndex":
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return svc.applyIndexSettingsLocked(params)
 	case "everything.runtime.restart":
 		svc.mu.Lock()
 		defer svc.mu.Unlock()

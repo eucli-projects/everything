@@ -12,14 +12,16 @@ const (
 )
 
 type setupState struct {
-	SchemaVersion  int    `json:"schemaVersion"`
-	Mode           string `json:"mode"`
-	InstanceName   string `json:"instanceName"`
-	ServiceName    string `json:"serviceName"`
-	RuntimeVersion string `json:"runtimeVersion"`
-	RuntimeSHA256  string `json:"runtimeSha256"`
-	EnabledAt      string `json:"enabledAt,omitempty"`
-	UpdatedAt      string `json:"updatedAt"`
+	Index              indexSettings `json:"index"`
+	PendingIndexUpdate string        `json:"pendingIndexUpdate"`
+	SchemaVersion      int           `json:"schemaVersion"`
+	Mode               string        `json:"mode"`
+	InstanceName       string        `json:"instanceName"`
+	ServiceName        string        `json:"serviceName"`
+	RuntimeVersion     string        `json:"runtimeVersion"`
+	RuntimeSHA256      string        `json:"runtimeSha256"`
+	EnabledAt          string        `json:"enabledAt,omitempty"`
+	UpdatedAt          string        `json:"updatedAt"`
 }
 
 type setupInfo struct {
@@ -75,8 +77,13 @@ func (svc *service) enableGlobalSetupLocked() (setupInfo, error) {
 	if err := svc.installOrValidateGlobalServiceLocked(); err != nil {
 		return setupInfo{}, err
 	}
-	state := svc.defaultSetupState()
-	state.EnabledAt = nowText()
+	state, err := svc.readSetupStateLocked()
+	if err != nil {
+		return setupInfo{}, err
+	}
+	if state.EnabledAt == "" {
+		state.EnabledAt = nowText()
+	}
 	state.UpdatedAt = nowText()
 	if err := svc.attachRuntimeFingerprintLocked(&state); err != nil {
 		return setupInfo{}, err
@@ -97,11 +104,15 @@ func (svc *service) setupPath() string {
 func (svc *service) defaultSetupState() setupState {
 	now := nowText()
 	return setupState{
-		SchemaVersion: 1,
-		Mode:          setupModeGlobal,
-		InstanceName:  svc.identity.InstanceName,
-		ServiceName:   svc.identity.ServiceName,
-		UpdatedAt:     now,
+		// A v1 setup without index options keeps its authorization and full scope.
+		// Mark it pending so an engine already running the old defaults can opt in.
+		Index:              indexSettings{ExcludedFolders: []string{}},
+		PendingIndexUpdate: pendingRestart,
+		SchemaVersion:      1,
+		Mode:               setupModeGlobal,
+		InstanceName:       svc.identity.InstanceName,
+		ServiceName:        svc.identity.ServiceName,
+		UpdatedAt:          now,
 	}
 }
 
@@ -118,6 +129,14 @@ func (svc *service) normalizeSetupState(state *setupState) error {
 	if state.ServiceName != svc.identity.ServiceName {
 		return fmt.Errorf("Everything setup serviceName mismatch")
 	}
+	if state.PendingIndexUpdate != "" && state.PendingIndexUpdate != pendingRestart && state.PendingIndexUpdate != pendingReindex {
+		return fmt.Errorf("invalid pending index update: %s", state.PendingIndexUpdate)
+	}
+	index, err := state.Index.normalized()
+	if err != nil {
+		return err
+	}
+	state.Index = index
 	switch state.Mode {
 	case setupModeGlobal:
 	default:

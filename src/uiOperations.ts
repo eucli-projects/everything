@@ -1,4 +1,4 @@
-export type UiOperationKey = 'globalSetup' | 'runtimeStart' | 'runtimeRestart'
+export type UiOperationKey = 'globalSetup' | 'runtimeStart' | 'runtimeRestart' | 'applyIndex'
 
 export type UiOperation = {
   key: UiOperationKey
@@ -16,6 +16,11 @@ export const UI_OPERATIONS: Record<UiOperationKey, UiOperation> = {
     key: 'runtimeStart',
     title: '正在启动 Everything runtime',
     detail: '后台控制面已经可用，正在同步运行副本、启动 Everything 并探测搜索进程就绪状态。',
+  },
+  applyIndex: {
+    key: 'applyIndex',
+    title: '正在应用索引设置',
+    detail: '正在重启本应用的 Everything 实例。更改排除范围需要重建索引，文件较多时请耐心等待。',
   },
   runtimeRestart: {
     key: 'runtimeRestart',
