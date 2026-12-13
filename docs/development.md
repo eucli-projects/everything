@@ -48,5 +48,5 @@ pnpm run smoke:runtime:dev
 
 长期验证原子、全量闭环 `verify-all` 与测试数据生成器的说明见 [.dev-tools/README.md](../.dev-tools/README.md)；生成器用法与安全守则见 [.dev-tools/eucli-testdata/README.md](../.dev-tools/eucli-testdata/README.md)。
 
-<!-- edm-dep: package.json @ 7da8e3efe560 -->
+<!-- edm-dep: package.json @ c61add25c961 -->
 <!-- edm-dep: fw-app.json @ 92634ecd6e99 -->
