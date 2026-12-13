@@ -108,6 +108,20 @@ function killProcessTree(child, label) {
   }
 }
 
+// 日常回归不复用可能过期的打包文件，也不在工作树内生成二进制。
+function buildInLease(executable, tempDir) {
+  const leaseTemp = requiredEnv('EUCLI_INST_TEMP_DIR')
+  const output = path.join(leaseTemp, 'everything-backend.exe')
+  if (!path.isAbsolute(leaseTemp) || path.resolve(tempDir) !== path.resolve(leaseTemp) ||
+      path.resolve(executable) !== output || fs.existsSync(output)) {
+    throw new HarnessError('侧车输出必须是新租约中的空闲路径')
+  }
+  const build = spawnSync('go', ['-C', 'backend-go', 'build', '-o', output, '.'], {
+    cwd: REPO_ROOT, windowsHide: true, stdio: 'inherit', timeout: 90_000,
+  })
+  if (build.error || build.status !== 0) throw build.error || new HarnessError(`编译侧车失败：${build.status}`)
+}
+
 async function main() {
   const webPort = parsePort(requiredEnv('EVERYTHING_HARNESS_WEB_PORT'), 'EVERYTHING_HARNESS_WEB_PORT')
   const dataDir = requiredEnv('EVERYTHING_HARNESS_DATA_DIR')
@@ -119,8 +133,15 @@ async function main() {
   if (!fs.existsSync(path.join(packageDir, 'vendor', 'everything'))) {
     throw new HarnessError(`仓库根缺少 vendor/everything：${packageDir}`)
   }
+  const daily = process.argv[2] === '--build-in-lease'
+  let webRoot = REPO_ROOT
+  if (daily) {
+    const { prepareWebRoot } = await import('../.dev-tools/general-verification-tools/verify-daily/workspace.mjs')
+    webRoot = prepareWebRoot(REPO_ROOT, tempDir, requiredEnv('EVERYTHING_DAILY_MODULES'))
+    buildInLease(backendExe, tempDir)
+  }
   if (!fs.existsSync(backendExe)) throw new HarnessError(`everything-backend 不存在：${backendExe}`)
-  const viteEntry = path.join(REPO_ROOT, 'node_modules', 'vite', 'bin', 'vite.js')
+  const viteEntry = path.join(webRoot, 'node_modules', 'vite', 'bin', 'vite.js')
   if (!fs.existsSync(viteEntry)) {
     throw new HarnessError(`Vite 未安装：${viteEntry}（请先运行 pnpm install --frozen-lockfile）`)
   }
@@ -178,12 +199,13 @@ async function main() {
     process.execPath,
     [viteEntry, '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'],
     {
-      cwd: REPO_ROOT,
+      cwd: webRoot,
       env: {
         ...process.env,
         EVERYTHING_DEV_BACKEND_URL: backendUrl,
         EVERYTHING_DEV_BACKEND_TOKEN: sessionToken,
         EVERYTHING_DEV_DATA_DIR: dataDir,
+        EVERYTHING_VITE_CACHE: path.join(tempDir, 'vite-cache'),
       },
       stdio: ['ignore', 'inherit', 'inherit'],
       windowsHide: true,
@@ -192,6 +214,10 @@ async function main() {
   vite.once('exit', (code, signal) => {
     if (!shuttingDown) shutdown(`Vite 意外退出（code=${code}, signal=${signal}）`, 1)
   })
+  if (daily) {
+    const services = { pids: [process.pid, backend.pid, vite.pid], port: Number(new URL(backendUrl).port) }
+    fs.writeFileSync(path.join(requiredEnv('EVERYTHING_DAILY_EVIDENCE'), 'services.json'), JSON.stringify(services), { flag: 'wx' })
+  }
   log(`Vite 开发服务器启动中：http://127.0.0.1:${webPort}/`)
 }
 

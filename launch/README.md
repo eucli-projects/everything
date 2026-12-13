@@ -28,10 +28,11 @@
 
 ## eucli-inst 隔离托管
 
-两份声明式清单把本 App 交给 `eucli-inst` 托管，端口、目录与实例名全部由租约动态分配，运行数据只落在租约临时目录，不触碰宿主机默认实例：
+以下清单把本 App 交给 `eucli-inst` 托管，端口、目录与实例名由租约动态分配，不触碰宿主机默认实例：
 
 | 清单 | 用途 | 拉起内容 |
 |---|---|---|
+| `eucli-inst-daily.toml` | 日常静默搜索回归 | [verify-daily](../.dev-tools/general-verification-tools/verify-daily/README.md) 在租约内构建当前侧车，通过 Vite、无头浏览器和具名小样本索引联调 |
 | `eucli-inst.toml` | 轻量快检档 | `scripts/dev-web-harness.mjs`：Go 侧车 + Vite 开发服务器，供 [`verify-ui-light`](../.dev-tools/general-verification-tools/verify-ui-light/README.md) 无头浏览器验收 |
 | `eucli-inst-desktop.toml` | 完整静默实机档 | `scripts/launch-desktop-silent.mjs`：租约内复制一份桌面应用，静默拉起真机 WebView2 与 CDP，供 [`verify-desktop-silent`](../.dev-tools/general-verification-tools/verify-desktop-silent/README.md) 硬验收 |
 
@@ -42,10 +43,11 @@
 - `{{instance}}`：租约唯一实例名，用于派生隔离的 Everything 实例标识；
 - `{{var.backend_exe}}` / `{{var.app_dir}}`：由验收脚本通过 `--var` 注入的侧车与应用包路径。
 
-两份清单都声明 `[protect] paths = ["data"]` 与 `git_clean = true`，启动前后比对受保护目录与 Git 工作区，任何越权改写都会以零污染违规失败。离线校验：
+清单保护 `data` 和 Git 工作区；日常档额外保护 `launch` 和 `dist-app`。日常入口通过 `{{var.modules}}` 传入已核实的开发依赖目录。离线校验：
 
 ```text
 eucli-inst validate --manifest launch/eucli-inst.toml
+eucli-inst validate --manifest launch/eucli-inst-daily.toml
 eucli-inst validate --manifest launch/eucli-inst-desktop.toml
 ```
 

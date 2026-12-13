@@ -10,6 +10,7 @@
       }
     },
     "test": "pnpm run test",
+    "verify-daily": "node .dev-tools/general-verification-tools/verify-daily/run.mjs",
     "testdata-list": "node .dev-tools/eucli-testdata/cli.mjs list",
     "version-check": "node scripts/bump-app-version.mjs --check",
     "version-dry": "node scripts/bump-app-version.mjs --dry-run",
@@ -25,6 +26,7 @@
     "atom-test-testdata": "node --test \".dev-tools/eucli-testdata/tests/**/*.test.mjs\" \".dev-tools/general-verification-tools/verify-testdata/**/*.test.mjs\"",
     "atom-vendor-check": "pnpm run vendor:check",
     "atom-ui-light": "node .dev-tools/general-verification-tools/verify-ui-light/run.mjs",
+    "atom-search-integration": "node .dev-tools/general-verification-tools/verify-daily/run.mjs --integration-only",
     "atom-ui-property": "node .dev-tools/general-verification-tools/verify-ui-property/run.mjs",
     "atom-inst-testdata": "node .dev-tools/general-verification-tools/verify-testdata/run.mjs",
     "atom-desktop-silent": "node .dev-tools/general-verification-tools/verify-desktop-silent/run.mjs",
@@ -32,6 +34,6 @@
     "verify-unit": "pwsh -NoProfile -NonInteractive -Command \"$m = Get-Content -Raw eucli-run.json | ConvertFrom-Json; foreach ($n in @('atom-test-build','atom-test-unit','atom-test-go','atom-test-rust','atom-test-property','atom-test-secret-scan','atom-test-testdata')) { $s = $m.actions.$n; if (-not $s) { Write-Error ('unknown action: ' + $n); exit 1 }; $c = if ($s -is [string]) { $s } else { $s.command }; $p = [System.Diagnostics.ProcessStartInfo]::new('cmd.exe'); $p.Arguments = '/d /c ' + $c; $p.UseShellExecute = $false; $r = [System.Diagnostics.Process]::Start($p); $r.WaitForExit(); if ($r.ExitCode -ne 0) { exit $r.ExitCode } }\"",
     "verify-ui-fast": "pwsh -NoProfile -NonInteractive -Command \"$m = Get-Content -Raw eucli-run.json | ConvertFrom-Json; foreach ($n in @('atom-ui-light','atom-ui-property')) { $s = $m.actions.$n; if (-not $s) { Write-Error ('unknown action: ' + $n); exit 1 }; $c = if ($s -is [string]) { $s } else { $s.command }; $p = [System.Diagnostics.ProcessStartInfo]::new('cmd.exe'); $p.Arguments = '/d /c ' + $c; $p.UseShellExecute = $false; $r = [System.Diagnostics.Process]::Start($p); $r.WaitForExit(); if ($r.ExitCode -ne 0) { exit $r.ExitCode } }\"",
     "verify-fast": "pwsh -NoProfile -NonInteractive -Command \"$m = Get-Content -Raw eucli-run.json | ConvertFrom-Json; foreach ($n in @('verify-static','atom-test-property','atom-ui-light')) { $s = $m.actions.$n; if (-not $s) { Write-Error ('unknown action: ' + $n); exit 1 }; $c = if ($s -is [string]) { $s } else { $s.command }; $p = [System.Diagnostics.ProcessStartInfo]::new('cmd.exe'); $p.Arguments = '/d /c ' + $c; $p.UseShellExecute = $false; $r = [System.Diagnostics.Process]::Start($p); $r.WaitForExit(); if ($r.ExitCode -ne 0) { exit $r.ExitCode } }\"",
-    "verify-all": "pwsh -NoProfile -NonInteractive -Command \"$m = Get-Content -Raw eucli-run.json | ConvertFrom-Json; foreach ($n in @('verify-static','verify-unit','verify-ui-fast','atom-inst-testdata','atom-desktop-silent')) { $s = $m.actions.$n; if (-not $s) { Write-Error ('unknown action: ' + $n); exit 1 }; $c = if ($s -is [string]) { $s } else { $s.command }; $p = [System.Diagnostics.ProcessStartInfo]::new('cmd.exe'); $p.Arguments = '/d /c ' + $c; $p.UseShellExecute = $false; $r = [System.Diagnostics.Process]::Start($p); $r.WaitForExit(); if ($r.ExitCode -ne 0) { exit $r.ExitCode } }\""
+    "verify-all": "pwsh -NoProfile -NonInteractive -Command \"$m = Get-Content -Raw eucli-run.json | ConvertFrom-Json; foreach ($n in @('verify-static','verify-unit','verify-ui-fast','atom-search-integration','atom-inst-testdata','atom-desktop-silent')) { $s = $m.actions.$n; if (-not $s) { Write-Error ('unknown action: ' + $n); exit 1 }; $c = if ($s -is [string]) { $s } else { $s.command }; $p = [System.Diagnostics.ProcessStartInfo]::new('cmd.exe'); $p.Arguments = '/d /c ' + $c; $p.UseShellExecute = $false; $r = [System.Diagnostics.Process]::Start($p); $r.WaitForExit(); if ($r.ExitCode -ne 0) { exit $r.ExitCode } }\""
   }
 }

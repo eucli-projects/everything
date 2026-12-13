@@ -6,8 +6,11 @@
 
 ## 原子清单
 
+日常改动后，在当前工作树运行 `pnpm run test:daily`。它复用下表的真实搜索联调，另跑 Go 和前端逻辑检查，不依赖桌面构建。环境、失败证据和安全边界见[日常静默验收](verify-daily/README.md)。
+
 | 原子 | 入口 | 职责 |
 | --- | --- | --- |
+| [真实搜索联调](verify-daily/README.md) | `node .dev-tools/general-verification-tools/verify-daily/run.mjs --integration-only` | `atom-search-integration`：仅小样本原版引擎、侧车和无头浏览器，不重复运行单元测试 |
 | [`verify-static-lint`](verify-static-lint/README.md) | `node .dev-tools/general-verification-tools/verify-static-lint/run.mjs` | 三语言统一静态检查：`tsc --noEmit`、`eslint .`、Go `golangci-lint`、Rust `cargo clippy -- -D warnings`；`--rust-test` 复用同一零污染保护执行 Rust 单测 |
 | [`verify-secret-scan`](verify-secret-scan/README.md) | `node .dev-tools/general-verification-tools/verify-secret-scan/run.mjs` | 静态密钥扫描：以仓根 `.gitleaks.toml`（继承上游默认规则集）扫描工作树、暂存区与全量历史，命中内容强制脱敏 |
 | [`verify-ui-light`](verify-ui-light/README.md) | `node .dev-tools/general-verification-tools/verify-ui-light/run.mjs` | 轻量快检档界面自动化验收：`eucli-inst` 托管 Go 侧车 + Vite，无头 `playwright-cli` 校验开发桥接、控制面持久化回环与 reload 后主界面就绪 |
@@ -25,7 +28,7 @@
 | `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-go` → `atom-test-rust` → `atom-test-property` → `atom-test-secret-scan` → `atom-test-testdata` | 构建脚本单测、界面单测、Go 单测、Rust 单测、属性测试、密钥扫描单测与测试数据单测 |
 | `verify-ui-fast` | `atom-ui-light` → `atom-ui-property` | 轻量界面验收与界面级随机属性探索 |
 | `verify-fast` | `verify-static` → `atom-test-property` → `atom-ui-light` | 静态防线、属性测试与轻量界面验收的快速组合 |
-| `verify-all` | `verify-static` → `verify-unit` → `verify-ui-fast` → `atom-inst-testdata` → `atom-desktop-silent` | 顶层全量闭环：静态防线、全部单测、界面验收、测试数据端到端与静默实机验收 |
+| `verify-all` | `verify-static` → `verify-unit` → `verify-ui-fast` → `atom-search-integration` → `atom-inst-testdata` → `atom-desktop-silent` | 按需执行的全量验证，含首启、搜索联调和静默桌面验收 |
 
 属性测试相关动作：
 

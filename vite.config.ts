@@ -31,6 +31,7 @@ function everythingDevEndpointBridge(): Plugin {
 
 export default defineConfig({
   clearScreen: false,
+  cacheDir: process.env.EVERYTHING_VITE_CACHE,
   plugins: [react(), everythingDevEndpointBridge()],
   server: {
     host: '127.0.0.1',

@@ -29,6 +29,7 @@
     "lint": "eslint .",
     "test:build": "node --test \"scripts/tests/**/*.test.mjs\"",
     "test:unit": "vitest run",
+    "test:daily": "node .dev-tools/general-verification-tools/verify-daily/run.mjs",
     "test:property": "vitest run --config vitest.property.config.ts",
     "test": "pnpm run test:build && pnpm run test:unit"
   },

@@ -1,0 +1,28 @@
+# Always build the current sidecar inside the lease. No desktop bundle or installed service.
+version = 1
+app = "everything-daily"
+
+[resources]
+ports = ["web"]
+dirs = ["data", "temp", "logs", "user_data", "evidence"]
+
+[env]
+EUCLI_INST_TEMP_DIR = "{{dir.temp}}"
+EVERYTHING_DAILY_EVIDENCE = "{{dir.evidence}}"
+EVERYTHING_DAILY_MODULES = "{{var.modules}}"
+EVERYTHING_HARNESS_WEB_PORT = "{{port.web}}"
+EVERYTHING_HARNESS_DATA_DIR = "{{dir.data}}"
+EVERYTHING_HARNESS_TEMP_DIR = "{{dir.temp}}"
+EVERYTHING_HARNESS_BACKEND_EXE = "{{dir.temp}}/everything-backend.exe"
+TEMP = "{{dir.temp}}"
+TMP = "{{dir.temp}}"
+GOTMPDIR = "{{dir.temp}}"
+
+[[process]]
+name = "dev-web"
+cmd = ["node", "scripts/dev-web-harness.mjs", "--build-in-lease"]
+ready = { http = "http://127.0.0.1:{{port.web}}/__everything_dev_endpoint", timeout_ms = 100000 }
+
+[protect]
+paths = ["data", "dist-app", "launch"]
+git_clean = true
