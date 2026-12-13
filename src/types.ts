@@ -44,6 +44,8 @@ export type RuntimeStatus = {
 }
 
 export type IndexSettings = {
+  indexSize: boolean
+  indexDateModified: boolean
   fastPathSort: boolean
   fastSizeSort: boolean
   fastDateModifiedSort: boolean
@@ -98,10 +100,15 @@ export type SearchResult = {
   modifiedAt: string
 }
 
-export type SearchResponse = {
+export type SearchRequest = {
   query: string
   limit: number
   scopePath: string
+  offset: number
+}
+
+export type SearchResponse = SearchRequest & {
+  total: number
   results: SearchResult[]
 }
 

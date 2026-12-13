@@ -1,0 +1,60 @@
+.everything-index-resources {
+  padding: 12px 0 16px;
+  border-top: 1px solid var(--line);
+}
+
+.everything-index-resources h3,
+.everything-resource-summary h4 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.everything-resource-summary {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.everything-app .everything-resource-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+}
+
+.everything-resource-metrics div {
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  padding: 9px 12px;
+  color: var(--text-muted);
+}
+
+.everything-resource-metrics dd {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.65;
+}
+
+.everything-resource-summary h4 {
+  margin-top: 8px;
+}
+
+.everything-resource-summary ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.everything-resource-summary li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.everything-resource-total {
+  margin: 3px 0;
+  color: var(--accent-strong);
+}

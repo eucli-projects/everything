@@ -13,7 +13,9 @@ import { OperationBanner } from './components/OperationBanner'
 import { SetupConsentDialog } from './components/SetupConsentDialog'
 import { TopBar } from './components/TopBar'
 import { SearchPage } from './pages/SearchPage'
+import { SearchSession } from './search/searchSession'
 import { SettingsPage } from './pages/SettingsPage'
+import type { IndexStats, IndexStatsQuery } from './indexResources'
 import {
   DEFAULT_LAUNCH_INFO,
   DEFAULT_SEARCH_LIMIT,
@@ -26,7 +28,6 @@ import {
   type IndexSettings,
   type RuntimeStatus,
   type SearchResponse,
-  type SearchResult,
   type SetupInfo,
 } from './types'
 import {
@@ -66,9 +67,9 @@ type FwRuntimeCommandPayload = {
   searchQuery?: string
 }
 
-type RunSearchOptions = {
-  queryOverride?: string
-  scopePathOverride?: string
+function scheduleSearch(run: () => void) {
+  const timer = window.setTimeout(run, 180)
+  return () => window.clearTimeout(timer)
 }
 
 function readStoredSearchLimit() {
@@ -92,21 +93,25 @@ export function App() {
   const [access, setAccess] = React.useState<ExternalAccessState | null>(null)
   const [accessError, setAccessError] = React.useState<string | null>(null)
   const [client, setClient] = React.useState<DirectClient | null>(null)
-  const [query, setQuery] = React.useState('')
-  const [searchScopePath, setSearchScopePath] = React.useState('')
-  const [searchLimit, setSearchLimit] = React.useState(readStoredSearchLimit)
   const [searchLayout, setSearchLayout] = React.useState(readStoredSearchLayout)
-  const [lastSearchedQuery, setLastSearchedQuery] = React.useState('')
-  const [results, setResults] = React.useState<SearchResult[]>([])
   const [phase, setPhase] = React.useState<AppPhase>('starting')
   const [operation, setOperation] = React.useState<UiOperation | null>(null)
-  const [searching, setSearching] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [search] = React.useState(() => new SearchSession(readStoredSearchLimit(), scheduleSearch, reason => {
+    setError(reason === null ? null : errorMessage(reason, 'Everything 搜索失败'))
+  }))
+  const { query, scopePath, limit: searchLimit, page, searching } = React.useSyncExternalStore(
+    search.subscribe, search.snapshot,
+  )
   const readyRef = React.useRef(false)
   const queryRef = React.useRef<HTMLInputElement | null>(null)
-  const searchRunIdRef = React.useRef(0)
   const busy = Boolean(operation)
   const setupConsentOpen = Boolean(setup && !setup.configured)
+
+  const changeView = React.useCallback((next: AppView) => {
+    if (next === 'settings') search.pause()
+    setView(next)
+  }, [search])
 
   const markAppReady = React.useCallback(() => {
     if (readyRef.current) return
@@ -148,6 +153,7 @@ export function App() {
   }, [])
 
   const runOperation = React.useCallback(async <T,>(nextOperation: UiOperation, action: () => Promise<T>): Promise<T> => {
+    search.invalidate()
     setOperation(nextOperation)
     setError(null)
     try {
@@ -155,7 +161,7 @@ export function App() {
     } finally {
       setOperation(null)
     }
-  }, [])
+  }, [search])
 
   const startRuntimeAfterConnect = React.useCallback(async (active: DirectClient) => {
     await runOperation(UI_OPERATIONS.runtimeStart, async () => {
@@ -175,9 +181,9 @@ export function App() {
     try {
       const nextClient = await createDirectClient()
       const state = await refreshBackendState(nextClient)
+      await refreshStatus()
       setClient(nextClient)
       setPhase('ready')
-      await refreshStatus()
       void refreshAccess(nextClient)
       if (state.setup.configured && !state.health.runtime.ready) {
         void startRuntimeAfterConnect(nextClient)
@@ -191,9 +197,6 @@ export function App() {
 
   React.useEffect(() => {
     markAppReady()
-  }, [markAppReady])
-
-  React.useEffect(() => {
     let cancelled = false
     void (async () => {
       let nextLaunchInfo: FwLaunchInfo = DEFAULT_LAUNCH_INFO
@@ -209,91 +212,43 @@ export function App() {
       if (cancelled) return
       setLaunchInfo(nextLaunchInfo)
       setInitialCommand(nextInitialCommand)
-      if (nextInitialCommand === 'show-setup') setView('settings')
+      if (nextInitialCommand === 'show-setup') changeView('settings')
       await refreshStatus()
       if (!cancelled) await connect()
     })()
     return () => {
       cancelled = true
+      search.pause()
     }
   }, [])
 
   React.useEffect(() => () => client?.close(), [client])
 
-  const runSearch = React.useCallback(async (options: RunSearchOptions = {}) => {
-    if (!client) return
-    if (operation) {
-      setError(`${operation.title}，完成后再搜索。`)
-      return
-    }
-    if (setup && !setup.configured) {
-      setView('settings')
-      setError('请先在设置页启用 Everything 全局索引。')
-      return
-    }
-    const nextQuery = options.queryOverride ?? query
-    const nextScopePath = options.scopePathOverride ?? searchScopePath
-    const trimmed = nextQuery.trim()
-    if (!trimmed) {
-      searchRunIdRef.current += 1
-      setResults([])
-      setLastSearchedQuery('')
-      setSearching(false)
-      return
-    }
-    const runId = searchRunIdRef.current + 1
-    searchRunIdRef.current = runId
-    setSearching(true)
-    setError(null)
-    try {
-      const response = await client.request<SearchResponse>('everything.search', { query: trimmed, limit: searchLimit, scopePath: nextScopePath })
-      if (searchRunIdRef.current !== runId) return
-      setSearchScopePath(response.scopePath || nextScopePath)
-      setLastSearchedQuery(response.query)
-      setResults(response.results)
-    } catch (e) {
-      if (searchRunIdRef.current !== runId) return
-      setError(errorMessage(e, 'Everything 搜索失败'))
-    } finally {
-      if (searchRunIdRef.current === runId) setSearching(false)
-    }
-  }, [client, operation, query, searchLimit, searchScopePath, setup])
+  React.useEffect(() => {
+    if (!client || busy || !setup?.configured || view !== 'search') return
+    queryRef.current?.focus()
+    return search.attach((params, signal) => client.request<SearchResponse>('everything.search', params, { signal }))
+  }, [busy, client, search, setup?.configured, view])
 
   const handleRuntimeCommand = React.useCallback((payload: FwRuntimeCommandPayload = {}) => {
     const command = String(payload.command || '').trim()
     if (!command) return
     setRuntimeCommand(command)
     if (command === 'show-setup') {
-      setView('settings')
-      return
+      changeView('settings')
+    } else if (command === 'open-search' || command === 'focus-query' || command === 'publish') {
+      changeView('search')
+      if (command === 'publish') search.publish(typeof payload.searchQuery === 'string' ? payload.searchQuery : '')
+      queryRef.current?.focus()
     }
-    if (command === 'open-search' || command === 'focus-query') {
-      setView('search')
-      window.setTimeout(() => queryRef.current?.focus(), 0)
-      return
-    }
-    if (command === 'publish') {
-      const nextQuery = typeof payload.searchQuery === 'string' ? payload.searchQuery : ''
-      setView('search')
-      setQuery(nextQuery)
-      window.setTimeout(() => queryRef.current?.focus(), 0)
-      if (nextQuery.trim()) {
-        void runSearch({ queryOverride: nextQuery })
-        return
-      }
-      searchRunIdRef.current += 1
-      setResults([])
-      setSearching(false)
-      setLastSearchedQuery('')
-    }
-  }, [runSearch])
+  }, [changeView, search])
 
   React.useEffect(() => {
     if (!isTauriRuntime()) return
     let unlisten: (() => void) | null = null
     let cancelled = false
     void listen<FwRuntimeCommandPayload>('fw-app-command', event => {
-      handleRuntimeCommand(event.payload)
+      if (!cancelled) handleRuntimeCommand(event.payload)
     })
       .then(nextUnlisten => {
         if (cancelled) nextUnlisten()
@@ -306,20 +261,10 @@ export function App() {
     }
   }, [handleRuntimeCommand])
 
-  const runTopbarSearch = React.useCallback(() => {
-    setView('search')
-    void runSearch()
-  }, [runSearch])
-
   const clearQuery = React.useCallback(() => {
-    searchRunIdRef.current += 1
-    setQuery('')
-    setResults([])
-    setLastSearchedQuery('')
-    setSearching(false)
-    setError(null)
-    window.setTimeout(() => queryRef.current?.focus(), 0)
-  }, [])
+    search.publish('')
+    queryRef.current?.focus()
+  }, [search])
 
   const pickFolder = React.useCallback(() => {
     return invoke<string | null>('pick_search_folder').catch(e => {
@@ -328,26 +273,23 @@ export function App() {
     })
   }, [])
 
+  const changeScope = React.useCallback((path: string) => {
+    setView('search')
+    search.setScope(path)
+    queryRef.current?.focus()
+  }, [search])
+
   const pickSearchScope = React.useCallback(async () => {
     const picked = await pickFolder()
-    if (!picked) return
-    setView('search')
-    setSearchScopePath(picked)
-    if (query.trim()) void runSearch({ scopePathOverride: picked })
-    else window.setTimeout(() => queryRef.current?.focus(), 0)
-  }, [pickFolder, query, runSearch])
-
-  const clearSearchScope = React.useCallback(() => {
-    setSearchScopePath('')
-    if (query.trim()) void runSearch({ scopePathOverride: '' })
-    else window.setTimeout(() => queryRef.current?.focus(), 0)
-  }, [query, runSearch])
+    if (picked) changeScope(picked)
+  }, [changeScope, pickFolder])
 
   const updateSearchLimit = React.useCallback((value: number) => {
     const next = normalizeSearchLimit(value)
-    setSearchLimit(next)
+    if (next === searchLimit) return
+    search.setLimit(next)
     window.localStorage.setItem(SEARCH_LIMIT_STORAGE_KEY, String(next))
-  }, [])
+  }, [search, searchLimit])
 
   const cycleSearchLayout = React.useCallback(() => {
     setSearchLayout(current => {
@@ -364,20 +306,19 @@ export function App() {
       setSetup(next)
       await refreshBackendState(client)
       setView('search')
-      window.setTimeout(() => queryRef.current?.focus(), 0)
     }).catch(e => {
       setError(errorMessage(e, '启用 Everything 全局索引失败'))
     })
   }, [client, refreshBackendState, runOperation])
 
+  const queryIndexStats = React.useCallback<IndexStatsQuery>(async params => {
+    if (!client) throw new Error('后台未连接')
+    return client.request<IndexStats>('everything.index.stats', params)
+  }, [client])
+
   const applyIndex = React.useCallback(async (settings: IndexSettings) => {
     if (!client || operation) return
     await runOperation(UI_OPERATIONS.applyIndex, async () => {
-      // Invalidate earlier responses before switching to a different search scope.
-      searchRunIdRef.current += 1
-      setSearching(false)
-      setResults([])
-      setLastSearchedQuery('')
       try {
         const updated = await client.request<SetupInfo>('everything.setup.applyIndex', settings)
         setSetup(updated)
@@ -454,23 +395,38 @@ export function App() {
     await invoke('hide_to_tray')
   }, [])
 
+  const handlePageKey = (event: React.KeyboardEvent) => {
+    if (view !== 'search' || !page || !event.altKey || event.nativeEvent.isComposing) return
+    if (event.key !== 'PageUp' && event.key !== 'PageDown') return
+    event.preventDefault()
+    queryRef.current?.focus()
+    search.move(event.key === 'PageUp' ? 'previous' : 'next')
+  }
+
   return (
-    <main className="everything-app">
+    <main className="everything-app" onKeyDown={handlePageKey}>
       <TopBar
         view={view}
         phase={phase}
         query={query}
-        searchScopePath={searchScopePath}
+        searchScopePath={scopePath}
         queryRef={queryRef}
-        searching={searching}
         busy={busy}
         clientReady={Boolean(client)}
-        onViewChange={setView}
-        onQueryChange={setQuery}
+        onViewChange={changeView}
+        onQueryChange={value => {
+          changeView('search')
+          search.edit(value)
+        }}
+        onCompositionStart={search.beginComposition}
+        onCompositionEnd={search.endComposition}
         onClearQuery={clearQuery}
         onPickSearchScope={() => void pickSearchScope()}
-        onClearSearchScope={clearSearchScope}
-        onSearch={runTopbarSearch}
+        onClearSearchScope={() => changeScope('')}
+        onSearch={() => {
+          changeView('search')
+          search.submit()
+        }}
         onStartDrag={() => appWindow.startDragging()}
         standalone={launchInfo.standalone}
         onMinimize={() => appWindow.minimize()}
@@ -495,6 +451,7 @@ export function App() {
             accessError={accessError}
             onPickIndexFolder={pickFolder}
             onApplyIndex={applyIndex}
+            onQueryIndexStats={queryIndexStats}
             onEnableGlobal={enableGlobal}
             onRestartRuntime={restartRuntime}
             onSearchLimitChange={updateSearchLimit}
@@ -508,8 +465,8 @@ export function App() {
           <SearchPage
             searching={searching}
             layout={searchLayout}
-            results={results}
-            lastSearchedQuery={lastSearchedQuery}
+            page={page}
+            onMove={search.move}
             onCycleLayout={cycleSearchLayout}
             onOpenPath={path => void openPath(path)}
             onCopyPath={path => void copyPath(path)}

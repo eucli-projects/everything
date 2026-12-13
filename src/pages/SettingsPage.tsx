@@ -2,6 +2,7 @@ import * as React from 'react'
 import { channelLabel, modeLabel } from '../format'
 import { SettingsTabs, type SettingsTabItem } from '../components/SettingsTabs'
 import { TracklessSlider } from '../components/TracklessSlider'
+import type { IndexStatsQuery } from '../indexResources'
 import { IndexSettingsPanel } from './IndexSettingsPanel'
 import { ExternalAccessPanel } from './ExternalAccessPanel'
 import type { DataDirStatus, ExternalAccessState, HealthInfo, IndexSettings, SetupInfo } from '../types'
@@ -36,6 +37,7 @@ type SettingsPageProps = {
   accessError: string | null
   onPickIndexFolder: () => Promise<string | null>
   onApplyIndex: (settings: IndexSettings) => Promise<void>
+  onQueryIndexStats: IndexStatsQuery
   onEnableGlobal: () => void
   onRestartRuntime: () => void
   onSearchLimitChange: (value: number) => void
@@ -76,6 +78,7 @@ export function SettingsPage(props: SettingsPageProps) {
     accessError,
     onPickIndexFolder,
     onApplyIndex,
+    onQueryIndexStats,
     onEnableGlobal,
     onRestartRuntime,
     onSearchLimitChange,
@@ -124,6 +127,7 @@ export function SettingsPage(props: SettingsPageProps) {
               disabled={actionsDisabled}
               onPick={onPickIndexFolder}
               onApply={onApplyIndex}
+              onQueryStats={onQueryIndexStats}
             />
           )}
         </div>

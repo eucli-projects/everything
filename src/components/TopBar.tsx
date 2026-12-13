@@ -8,11 +8,12 @@ type TopBarProps = {
   query: string
   searchScopePath: string
   queryRef: React.Ref<HTMLInputElement>
-  searching: boolean
   busy: boolean
   clientReady: boolean
   onViewChange: (view: AppView) => void
   onQueryChange: (query: string) => void
+  onCompositionStart: () => void
+  onCompositionEnd: (query: string) => void
   onClearQuery: () => void
   onPickSearchScope: () => void
   onClearSearchScope: () => void
@@ -68,11 +69,12 @@ export function TopBar(props: TopBarProps) {
     query,
     searchScopePath,
     queryRef,
-    searching,
     busy,
     clientReady,
     onViewChange,
     onQueryChange,
+    onCompositionStart,
+    onCompositionEnd,
     onClearQuery,
     onPickSearchScope,
     onClearSearchScope,
@@ -83,7 +85,7 @@ export function TopBar(props: TopBarProps) {
     onToggleMaximize,
     onCloseToTray,
   } = props
-  const searchDisabled = !clientReady || searching || busy
+  const searchDisabled = !clientReady || busy
   const inputDisabled = busy || phase !== 'ready'
 
   const onPointerDown = React.useCallback((event: React.PointerEvent<HTMLElement>) => {
@@ -109,7 +111,14 @@ export function TopBar(props: TopBarProps) {
           <input
             ref={queryRef}
             value={query}
-            onChange={event => onQueryChange(event.target.value)}
+            onChange={event => onQueryChange(event.currentTarget.value)}
+            onCompositionStart={onCompositionStart}
+            onCompositionEnd={event => onCompositionEnd(event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.repeat)) {
+                event.preventDefault()
+              }
+            }}
             placeholder="输入文件名、扩展名或 Everything 查询语法"
             aria-label="Everything 搜索"
             disabled={inputDisabled}
@@ -128,7 +137,7 @@ export function TopBar(props: TopBarProps) {
         {searchScopePath ? (
           <span className="everything-scope-chip" title={searchScopePath}>
             <span className="everything-scope-chip-path">{searchScopePath}</span>
-            <button type="button" className="everything-scope-clear-button" onClick={onClearSearchScope} aria-label="清空搜索范围" title="回到全局搜索">
+            <button type="button" className="everything-scope-clear-button" onClick={onClearSearchScope} disabled={inputDisabled} aria-label="清空搜索范围" title="回到全局搜索">
               <IconClear />
             </button>
           </span>

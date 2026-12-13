@@ -28,6 +28,11 @@
   font-size: 14px;
 }
 
+.everything-index-options label:has(input:disabled) {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
 .everything-index-options input[type="checkbox"] {
   appearance: auto;
   accent-color: var(--accent);

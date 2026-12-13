@@ -1,4 +1,4 @@
-import type { AppPhase, EverythingChannel, SetupMode } from './types'
+import type { AppPhase, EverythingChannel, SearchResult, SetupMode } from './types'
 
 export function modeLabel(mode?: SetupMode) {
   if (mode === 'global') return '全局索引'
@@ -24,4 +24,10 @@ export function formatSize(raw: string) {
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
   if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`
   return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`
+}
+
+export function formatResultSize(kind: SearchResult['kind'], size?: string): string {
+  // 未索引目录大小时，IPC 的目录 0 是占位值，不代表空目录。
+  if (!size || (kind === 'folder' && size === '0')) return '-'
+  return formatSize(size)
 }

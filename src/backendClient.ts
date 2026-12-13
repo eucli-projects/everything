@@ -44,11 +44,12 @@ export async function readEverythingDevEndpoint(): Promise<EverythingDevEndpoint
 type PendingRequest = {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
-  timer: ReturnType<typeof setTimeout>
+  cleanup: () => void
 }
 
 type RequestOptions = {
   timeoutMs?: number
+  signal?: AbortSignal
 }
 
 export type DirectClient = {
@@ -177,32 +178,52 @@ class EverythingDirectClient implements DirectClient {
     await this.ensureConnected()
   }
 
-  request = async <T,>(method: string, params?: unknown, options?: RequestOptions): Promise<T> => {
-    await this.ensureConnected()
-    const ws = this.ws
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
-      this.markDisconnected(ws, new Error('后台连接已关闭'))
-      await this.ensureConnected()
-    }
-
-    const active = this.ws
-    if (!active || active.readyState !== WebSocket.OPEN) throw new Error('后台未连接')
+  request = <T,>(method: string, params?: unknown, options?: RequestOptions): Promise<T> => {
+    const signal = options?.signal
+    if (signal?.aborted) return Promise.reject(signal.reason)
     const id = `everything-${Date.now()}-${++this.seq}`
-    const timeoutMs = requestTimeoutMs(method, options)
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(new Error(`${method} 后台请求超时`))
-      }, timeoutMs)
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer })
-      try {
-        active.send(JSON.stringify({ id, type: 'request', method, params: params ?? {} }))
-      } catch {
-        this.pending.delete(id)
-        clearTimeout(timer)
-        this.markDisconnected(active, new Error('后台连接已关闭'))
-        reject(new Error('后台连接已关闭'))
+      let sentTo: WebSocket | null = null
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const cancel = (reason: unknown) => {
+        if (!this.takePending(id)) return
+        reject(reason)
+        if (method !== 'everything.search' || !sentTo || sentTo.readyState !== WebSocket.OPEN) return
+        try {
+          sentTo.send(JSON.stringify({ type: 'cancel', id }))
+        } catch {
+          this.markDisconnected(sentTo, new Error('后台连接已关闭'))
+        }
       }
+      const onAbort = () => cancel(signal?.reason)
+      this.pending.set(id, {
+        resolve: resolve as (value: unknown) => void,
+        reject,
+        cleanup: () => {
+          clearTimeout(timer)
+          signal?.removeEventListener('abort', onAbort)
+        },
+      })
+      signal?.addEventListener('abort', onAbort, { once: true })
+
+      // The connection may still be opening. Never send a request dropped while waiting.
+      void this.ensureConnected().then(() => {
+        if (!this.pending.has(id)) return
+        const active = this.ws
+        if (!active || active.readyState !== WebSocket.OPEN) {
+          this.markDisconnected(active, new Error('后台连接已关闭'))
+          return
+        }
+        const frame = JSON.stringify({ id, type: 'request', method, params: params ?? {} })
+        try {
+          active.send(frame)
+        } catch {
+          this.markDisconnected(active, new Error('后台连接已关闭'))
+          return
+        }
+        sentTo = active
+        timer = setTimeout(() => cancel(new Error(`${method} 后台请求超时`)), requestTimeoutMs(method, options))
+      }).catch(error => this.takePending(id)?.reject(error))
     })
   }
 
@@ -230,7 +251,9 @@ class EverythingDirectClient implements DirectClient {
       : await invoke<BackendEndpoint>('backend_endpoint')
     const ws = new WebSocket(endpointUrlWithToken(endpoint))
     this.ws = ws
-    ws.addEventListener('message', event => this.handleMessage(event))
+    ws.addEventListener('message', event => {
+      if (this.ws === ws) this.handleMessage(event)
+    })
     ws.addEventListener('close', () => this.markDisconnected(ws, new Error('后台连接已关闭')))
     ws.addEventListener('error', () => this.markDisconnected(ws, new Error('后台连接异常')))
     try {
@@ -251,10 +274,8 @@ class EverythingDirectClient implements DirectClient {
     try { frame = JSON.parse(String(event.data)) } catch { return }
     if (!frame || frame.type !== 'response') return
     const id = String(frame.id || '')
-    const entry = this.pending.get(id)
+    const entry = this.takePending(id)
     if (!entry) return
-    this.pending.delete(id)
-    clearTimeout(entry.timer)
     if (frame.ok) entry.resolve(frame.result)
     else entry.reject(new Error(String(frame.error?.message || '后台请求失败')))
   }
@@ -286,12 +307,16 @@ class EverythingDirectClient implements DirectClient {
     await this.ensureConnected()
   }
 
+  private takePending(id: string) {
+    const entry = this.pending.get(id)
+    if (!entry) return
+    this.pending.delete(id)
+    entry.cleanup()
+    return entry
+  }
+
   private rejectPending(error: Error) {
-    for (const entry of this.pending.values()) {
-      clearTimeout(entry.timer)
-      entry.reject(error)
-    }
-    this.pending.clear()
+    for (const id of this.pending.keys()) this.takePending(id)?.reject(error)
   }
 }
 

@@ -509,12 +509,51 @@ body {
   margin-bottom: 12px;
 }
 
+.everything-results-region > .everything-panel-title-row,
+.everything-results-heading,
 .everything-results-toolbar {
-  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.everything-results-heading h2 {
+  font-size: 20px;
+}
+
+.everything-results-count:empty {
+  display: none;
+}
+
+.everything-results-toolbar {
+  margin-left: auto;
+}
+
+.everything-pagination {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 7px;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.everything-pagination button {
+  padding: 5px 10px;
+  font-weight: 600;
+}
+
+.everything-pagination button[aria-disabled="true"] {
+  cursor: not-allowed;
+  color: #94a3b8;
+  background: #eef1f5;
+}
+
+.everything-results-region button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .everything-layout-switch {
@@ -587,7 +626,7 @@ body {
 }
 
 .everything-empty-state {
-  min-height: 220px;
+  min-height: 0;
   flex: 1;
   display: grid;
   place-items: center;
@@ -926,6 +965,19 @@ body {
 
   .everything-scope-chip {
     max-width: 28vw;
+  }
+
+  .everything-results-toolbar:has(.everything-pagination) {
+    flex: 1 0 100%;
+    justify-content: space-between;
+  }
+
+  .everything-pagination {
+    gap: 5px;
+  }
+
+  .everything-pagination button {
+    padding-inline: 7px;
   }
 
   .everything-result-row {
