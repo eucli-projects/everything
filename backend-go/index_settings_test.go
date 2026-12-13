@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -16,19 +17,52 @@ func TestLegacySetupPreservesAuthorizationAndFullScope(t *testing.T) {
 	if err := writeJSON(svc.setupPath(), doc); err != nil {
 		t.Fatal(err)
 	}
-	state, err := svc.readSetupStateLocked()
+	before, err := os.ReadFile(svc.setupPath())
 	if err != nil {
 		t.Fatal(err)
 	}
+	info, err := svc.setupInfoLocked()
+	if err != nil || !info.Configured {
+		t.Fatalf("existing authorization not recognized: %+v (%v)", info, err)
+	}
+	state := info.State
 	if state.EnabledAt != "original" || state.RuntimeSHA256 != "old-hash" || state.Index.ExcludedFolders == nil || len(state.Index.ExcludedFolders) > 0 || state.PendingIndexUpdate != pendingRestart {
 		t.Fatalf("legacy setup changed: %+v", state)
 	}
 	if slices.Contains(svc.runtimeArgs(state), "-reindex") {
 		t.Fatal("upgrading fast sorts must not force a full reindex")
 	}
+	// A successful probe must not cause App.connect to restart a running
+	// pre-upgrade instance, or acknowledge a policy it has not loaded.
+	svc.runtimeStartupError = "Everything runtime has not been started yet"
+	status := svc.runtimeStatusFromProbe(state, "1.4.1.1032", nil)
+	if !status.Ready || status.Error != "" || status.Version != "1.4.1.1032" {
+		t.Fatalf("healthy legacy runtime would be restarted: %+v", status)
+	}
+	if after, err := os.ReadFile(svc.setupPath()); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("health check must not migrate setup: %s (%v)", after, err)
+	}
+	payload, err := json.Marshal(state.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.applyIndexSettingsLocked(payload); err == nil || !strings.Contains(err.Error(), "尚未生效") {
+		t.Fatalf("explicit apply must still attempt activation: %v", err)
+	}
+	if after, err := os.ReadFile(svc.setupPath()); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("failed explicit apply changed old setup: %s (%v)", after, err)
+	}
 	lines := strings.Join(state.Index.iniLines(), "\n")
-	if !containsAll(lines, "fast_path_sort=0", "fast_size_sort=0", "fast_date_modified_sort=0", "index_size=1", "index_date_modified=1", "exclude_list_enabled=0") {
+	if !containsAll(lines, "fast_path_sort=0", "fast_size_sort=0", "fast_date_modified_sort=0", "index_size=1", "index_date_modified=1", "index_recent_changes=1", "exclude_list_enabled=0") {
 		t.Fatal(lines)
+	}
+	if err := svc.recordAppliedIndexLocked(state); err != nil {
+		t.Fatal(err)
+	}
+	applied, saved, err := svc.readSetupStateWithFlagLocked()
+	if err != nil || !saved || applied.PendingIndexUpdate != "" || applied.EnabledAt != "original" ||
+		applied.RuntimeSHA256 != "old-hash" || applied.Index.changeFrom(state.Index) != "" {
+		t.Fatalf("legacy authorization did not survive acknowledgment: %+v, %v", applied, err)
 	}
 }
 
@@ -39,7 +73,8 @@ func TestIndexChangeAndRetry(t *testing.T) {
 	if state.stageIndexSettings(state.Index) {
 		t.Fatal("unchanged options should not restart")
 	}
-	options := indexSettings{FastSizeSort: true, FastDateModifiedSort: true, FastPathSort: true, ExcludedFolders: []string{}}
+	options := state.Index
+	options.FastSizeSort, options.FastDateModifiedSort, options.FastPathSort = true, true, true
 	if !state.stageIndexSettings(options) || state.PendingIndexUpdate != pendingRestart || slices.Contains(svc.runtimeArgs(state), "-reindex") {
 		t.Fatal("sort changes require only a restart")
 	}
@@ -50,6 +85,10 @@ func TestIndexChangeAndRetry(t *testing.T) {
 	options.FastPathSort = false
 	if !state.stageIndexSettings(options) || state.PendingIndexUpdate != pendingReindex {
 		t.Fatal("retry cannot drop a pending rebuild")
+	}
+	options.IndexSize, options.FastSizeSort = false, false
+	if !state.stageIndexSettings(options) || state.PendingIndexUpdate != pendingReindex || !slices.Contains(svc.runtimeArgs(state), "-reindex") {
+		t.Fatal("metadata edits must preserve a pending scope rebuild")
 	}
 	state.PendingIndexUpdate = ""
 	options.ExcludedFolders = []string{}
@@ -63,7 +102,8 @@ func TestIndexINIUsesQuotedFolderNames(t *testing.T) {
 	state := svc.defaultSetupState()
 	root := t.TempDir()
 	path := filepath.Join(root, "资料, 测试")
-	state.Index = indexSettings{FastDateModifiedSort: true, ExcludedFolders: []string{".GIT", "target", "node_modules", "TARGET", path, path + string(filepath.Separator)}}
+	state.Index.FastDateModifiedSort = true
+	state.Index.ExcludedFolders = []string{".GIT", "target", "node_modules", "TARGET", path, path + string(filepath.Separator)}
 	if err := svc.writeRuntimeConfigLocked(state); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +164,7 @@ func TestFailedActivationPersistsRetryAndIsolatesChannel(t *testing.T) {
 	if err := writeJSON(svc.setupPath(), state); err != nil {
 		t.Fatal(err)
 	}
-	payload := json.RawMessage(`{"fastPathSort":false,"fastSizeSort":false,"fastDateModifiedSort":true,"excludedFolders":["target",".git","TARGET"]}`)
+	payload := json.RawMessage(`{"indexSize":false,"indexDateModified":true,"fastPathSort":false,"fastSizeSort":false,"fastDateModifiedSort":true,"excludedFolders":["target",".git","TARGET"]}`)
 	// Fake service absent: the test cannot start a real system service or engine.
 	if _, err := svc.dispatch(context.Background(), "everything.setup.applyIndex", payload); err == nil {
 		t.Fatal("missing service must fail activation")
@@ -133,11 +173,19 @@ func TestFailedActivationPersistsRetryAndIsolatesChannel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.PendingIndexUpdate != pendingReindex || stored.EnabledAt != "original" || !slices.Equal(stored.Index.ExcludedFolders, []string{".git", "target"}) || !stored.Index.FastDateModifiedSort {
+	if stored.PendingIndexUpdate != pendingReindex || stored.EnabledAt != "original" || stored.Index.IndexSize || !stored.Index.IndexDateModified || !slices.Equal(stored.Index.ExcludedFolders, []string{".git", "target"}) || !stored.Index.FastDateModifiedSort {
 		t.Fatalf("not retryable: %+v", stored)
 	}
-	stored.PendingIndexUpdate = ""
-	if err := writeJSON(svc.setupPath(), stored); err != nil {
+	if status := svc.runtimeStatusFromProbe(stored, "1.4.1.1032", nil); !status.Ready || status.Error != "" {
+		t.Fatalf("a pending scope change is not a failed probe: %+v", status)
+	}
+	if status := svc.runtimeStatusFromProbe(stored, "", os.ErrNotExist); status.Ready || status.Error == "" {
+		t.Fatalf("unreachable engine should be started on connect: %+v", status)
+	}
+	if _, err := svc.applyIndexSettingsLocked(payload); err == nil || !strings.Contains(err.Error(), "尚未生效") {
+		t.Fatalf("same request must retry pending work: %v", err)
+	}
+	if err := svc.recordAppliedIndexLocked(stored); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.applyIndexSettingsLocked(payload); err != nil {
@@ -153,22 +201,65 @@ func TestFailedActivationPersistsRetryAndIsolatesChannel(t *testing.T) {
 	}
 }
 
-func TestPipeCSVContract(t *testing.T) {
-	text := "\ufeff\"测试,💚.txt\",\"X:\\目录\",17,2026/12/12 12:12,A\r\nfolder,Y:\\,0,,HD\r\nuncertain,Z:\\,,,\r\n"
-	items, err := parseSearchCSV(text)
-	if err != nil {
+func TestMetadataIndexLifecycle(t *testing.T) {
+	svc := testService(t)
+	state := svc.defaultSetupState()
+	if !state.Index.IndexSize || !state.Index.IndexDateModified || state.Index.FastPathSort || state.Index.FastSizeSort || state.Index.FastDateModifiedSort || state.Index.ExcludedFolders == nil || len(state.Index.ExcludedFolders) != 0 {
+		t.Fatalf("unsafe defaults: %+v", state.Index)
+	}
+	if err := svc.recordAppliedIndexLocked(state); err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 3 || items[0].Name != "测试,💚.txt" || items[0].Kind != "file" || items[1].Kind != "folder" || items[2].Kind != "unknown" {
-		t.Fatalf("unexpected CSV: %+v", items)
-	}
-	for _, bad := range []string{"only,four,1,fields", "invalid,invalid,1,2,D,unexpected", "\xff,path,1,2,D"} {
-		if _, err := parseSearchCSV(bad); err == nil {
-			t.Errorf("accepted malformed output: %q", bad)
+	for _, round := range []struct {
+		size, date       bool
+		iniSize, iniDate string
+	}{
+		{false, true, "index_size=0", "index_date_modified=1"},
+		{false, false, "index_size=0", "index_date_modified=0"},
+		{true, false, "index_size=1", "index_date_modified=0"},
+		{true, true, "index_size=1", "index_date_modified=1"},
+	} {
+		next := defaultIndexSettings()
+		next.IndexSize, next.IndexDateModified = round.size, round.date
+		payload, err := json.Marshal(next)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	empty, err := parseSearchCSV("")
-	if err != nil || empty == nil || len(empty) != 0 {
-		t.Fatal("empty query result contract")
+		// Only the fake service is present. A restart fails after staging.
+		if _, err := svc.applyIndexSettingsLocked(payload); err == nil || !strings.Contains(err.Error(), "尚未生效") {
+			t.Fatalf("expected staged policy: %v", err)
+		}
+		pending, err := svc.readSetupStateLocked()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pending.PendingIndexUpdate != pendingRestart || slices.Contains(svc.runtimeArgs(pending), "-reindex") {
+			t.Fatalf("metadata-only changes require a restart without -reindex: %+v", pending)
+		}
+		if err := svc.writeRuntimeConfigLocked(pending); err != nil {
+			t.Fatal(err)
+		}
+		ini, err := os.ReadFile(svc.runtimeConfigPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !containsAll(string(ini), round.iniSize, round.iniDate, "index_recent_changes=1", "exclude_list_enabled=0", "exclude_folders=\r\n") {
+			t.Fatalf("unexpected INI: %s", ini)
+		}
+		if err := svc.recordAppliedIndexLocked(pending); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			applied, err := svc.readSetupStateLocked()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if applied.Index.changeFrom(next) != "" || applied.PendingIndexUpdate != "" || slices.Contains(svc.runtimeArgs(applied), "-reindex") {
+				t.Fatalf("ordinary startup lost policy or rebuilt: %+v", applied)
+			}
+			if err := svc.recordAppliedIndexLocked(applied); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

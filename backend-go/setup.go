@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -59,12 +60,12 @@ func (svc *service) readSetupStateLocked() (setupState, error) {
 }
 
 func (svc *service) readSetupStateWithFlagLocked() (setupState, bool, error) {
-	state := svc.defaultSetupState()
-	path := svc.setupPath()
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return state, false, nil
+	var state setupState
+	err := readJSON(svc.setupPath(), &state)
+	if errors.Is(err, os.ErrNotExist) {
+		return svc.defaultSetupState(), false, nil
 	}
-	if err := readJSON(path, &state); err != nil {
+	if err != nil {
 		return setupState{}, false, fmt.Errorf("read Everything setup failed: %w", err)
 	}
 	if err := svc.normalizeSetupState(&state); err != nil {
@@ -74,11 +75,11 @@ func (svc *service) readSetupStateWithFlagLocked() (setupState, bool, error) {
 }
 
 func (svc *service) enableGlobalSetupLocked() (setupInfo, error) {
-	if err := svc.installOrValidateGlobalServiceLocked(); err != nil {
-		return setupInfo{}, err
-	}
 	state, err := svc.readSetupStateLocked()
 	if err != nil {
+		return setupInfo{}, err
+	}
+	if err := svc.installOrValidateGlobalServiceLocked(); err != nil {
 		return setupInfo{}, err
 	}
 	if state.EnabledAt == "" {
@@ -88,7 +89,7 @@ func (svc *service) enableGlobalSetupLocked() (setupInfo, error) {
 	if err := svc.attachRuntimeFingerprintLocked(&state); err != nil {
 		return setupInfo{}, err
 	}
-	if err := writeJSON(svc.setupPath(), state); err != nil {
+	if err := svc.writeSetupStateLocked(state); err != nil {
 		return setupInfo{}, err
 	}
 	if err := svc.restartRuntimeOnlyLocked(); err != nil {
@@ -101,12 +102,41 @@ func (svc *service) setupPath() string {
 	return filepath.Join(svc.dataDir, svc.identity.SetupFile)
 }
 
+// Authorization and the retry marker live in one file. Never truncate it
+// during a save; replace it only after a successful write, sync and close.
+func (svc *service) writeSetupStateLocked(state setupState) error {
+	if err := svc.normalizeSetupState(&state); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := svc.setupPath()
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	if _, err = temp.Write(append(data, '\n')); err == nil {
+		err = temp.Sync()
+	}
+	if err = errors.Join(err, temp.Close()); err == nil {
+		err = os.Rename(temp.Name(), path)
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(temp.Name()))
+	}
+	return nil
+}
+
 func (svc *service) defaultSetupState() setupState {
 	now := nowText()
 	return setupState{
-		// A v1 setup without index options keeps its authorization and full scope.
-		// Mark it pending so an engine already running the old defaults can opt in.
-		Index:              indexSettings{ExcludedFolders: []string{}},
+		Index:              defaultIndexSettings(),
 		PendingIndexUpdate: pendingRestart,
 		SchemaVersion:      1,
 		Mode:               setupModeGlobal,

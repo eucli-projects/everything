@@ -110,14 +110,7 @@ func (svc *service) startRuntimeLocked() error {
 	if err := svc.waitRuntimeReadyLocked(); err != nil {
 		return err
 	}
-	if setup.PendingIndexUpdate != "" {
-		setup.PendingIndexUpdate = ""
-		setup.UpdatedAt = nowText()
-		if err := writeJSON(svc.setupPath(), setup); err != nil {
-			return fmt.Errorf("record applied index settings: %w", err)
-		}
-	}
-	return nil
+	return svc.recordAppliedIndexLocked(setup)
 }
 
 func (svc *service) runtimeArgs(setup setupState) []string {
@@ -152,13 +145,20 @@ func (svc *service) restartRuntimeOnlyLocked() error {
 }
 
 func (svc *service) runtimeStatusLocked(setup setupState) runtimeStatus {
+	version, err := svc.everythingVersionLocked(runtimeStatusTimeout)
+	return svc.runtimeStatusFromProbe(setup, version, err)
+}
+
+// Readiness controls automatic startup on connect, not policy activation.
+// A healthy legacy engine can keep serving until the next start or explicit
+// apply. Only recordAppliedIndexLocked may acknowledge pending settings.
+func (svc *service) runtimeStatusFromProbe(setup setupState, version string, err error) runtimeStatus {
 	status := runtimeStatus{
 		InstanceName: svc.identity.InstanceName,
 		Mode:         setup.Mode,
 		ConfigPath:   svc.runtimeConfigPath(),
 		DatabasePath: svc.runtimeDatabasePath(),
 	}
-	version, err := svc.everythingVersionLocked(runtimeStatusTimeout)
 	if err != nil {
 		if svc.runtimeStartupError != "" {
 			status.Error = svc.runtimeStartupError + "; current probe: " + err.Error()

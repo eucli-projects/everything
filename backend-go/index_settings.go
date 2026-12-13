@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -9,49 +8,33 @@ import (
 	"strings"
 )
 
-// Scope changes require a rebuild even when the last exclusion is removed:
-// an existing Everything 1.4 DB can otherwise keep the old, incomplete file list.
 const (
 	pendingRestart = "restart"
 	pendingReindex = "reindex"
 )
 
 type indexSettings struct {
+	IndexSize            bool     `json:"indexSize"`
+	IndexDateModified    bool     `json:"indexDateModified"`
 	FastPathSort         bool     `json:"fastPathSort"`
 	FastSizeSort         bool     `json:"fastSizeSort"`
 	FastDateModifiedSort bool     `json:"fastDateModifiedSort"`
 	ExcludedFolders      []string `json:"excludedFolders"`
 }
 
-func decodeIndexSettings(params json.RawMessage) (indexSettings, error) {
-	// This operation replaces the whole policy. An omitted field must not silently
-	// restore previously excluded folders or change an unrelated sort option.
-	var in struct {
-		FastPathSort         *bool    `json:"fastPathSort"`
-		FastSizeSort         *bool    `json:"fastSizeSort"`
-		FastDateModifiedSort *bool    `json:"fastDateModifiedSort"`
-		ExcludedFolders      []string `json:"excludedFolders"`
+func defaultIndexSettings() indexSettings {
+	return indexSettings{
+		IndexSize:         true,
+		IndexDateModified: true,
+		ExcludedFolders:   []string{},
 	}
-	decoder := json.NewDecoder(bytes.NewReader(params))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&in); err != nil {
-		return indexSettings{}, fmt.Errorf("invalid index settings: %w", err)
-	}
-	if in.FastPathSort == nil || in.FastSizeSort == nil || in.FastDateModifiedSort == nil || in.ExcludedFolders == nil {
-		return indexSettings{}, fmt.Errorf("incomplete index settings")
-	}
-	settings := indexSettings{
-		FastPathSort: *in.FastPathSort, FastSizeSort: *in.FastSizeSort,
-		FastDateModifiedSort: *in.FastDateModifiedSort, ExcludedFolders: in.ExcludedFolders,
-	}
-	return settings.normalized()
 }
 
 func normalizeIndexFolder(value string) (string, error) {
 	if strings.ContainsAny(value, "\r\n\t\x00\"*?<>|") {
 		return "", fmt.Errorf("排除目录含有不支持的字符")
 	}
-	folder := strings.TrimSpace(value)
+	folder := filepath.FromSlash(strings.TrimSpace(value))
 	switch strings.ToLower(folder) {
 	case "node_modules", ".git", "target":
 		return strings.ToLower(folder), nil
@@ -70,6 +53,12 @@ func normalizeIndexFolder(value string) (string, error) {
 }
 
 func (settings indexSettings) normalized() (indexSettings, error) {
+	if settings.FastSizeSort && !settings.IndexSize {
+		return indexSettings{}, fmt.Errorf("大小快速排序需要开启文件大小索引")
+	}
+	if settings.FastDateModifiedSort && !settings.IndexDateModified {
+		return indexSettings{}, fmt.Errorf("修改时间快速排序需要开启修改时间索引")
+	}
 	folders := make([]string, 0, len(settings.ExcludedFolders))
 	seen := make(map[string]bool)
 	for _, raw := range settings.ExcludedFolders {
@@ -88,14 +77,28 @@ func (settings indexSettings) normalized() (indexSettings, error) {
 	return settings, nil
 }
 
+// Everything 1.4.1.1032 picks up metadata and fast sorts on restart. Only
+// scope changes (including removing the last exclusion) need -reindex.
+func (settings indexSettings) changeFrom(old indexSettings) string {
+	if !slices.EqualFunc(old.ExcludedFolders, settings.ExcludedFolders, strings.EqualFold) {
+		return pendingReindex
+	}
+	if old.IndexSize != settings.IndexSize || old.IndexDateModified != settings.IndexDateModified ||
+		old.FastPathSort != settings.FastPathSort || old.FastSizeSort != settings.FastSizeSort ||
+		old.FastDateModifiedSort != settings.FastDateModifiedSort {
+		return pendingRestart
+	}
+	return ""
+}
+
 func (state *setupState) stageIndexSettings(next indexSettings) bool {
-	old := state.Index
-	if !slices.EqualFunc(old.ExcludedFolders, next.ExcludedFolders, strings.EqualFold) {
-		state.PendingIndexUpdate = pendingReindex
-	} else if old.FastPathSort == next.FastPathSort && old.FastSizeSort == next.FastSizeSort && old.FastDateModifiedSort == next.FastDateModifiedSort {
+	change := next.changeFrom(state.Index)
+	if change == "" {
 		return false
-	} else if state.PendingIndexUpdate != pendingReindex {
-		state.PendingIndexUpdate = pendingRestart
+	}
+	// Metadata and sort edits must not downgrade a pending scope rebuild.
+	if state.PendingIndexUpdate != pendingReindex {
+		state.PendingIndexUpdate = change
 	}
 	state.Index = next
 	state.UpdatedAt = nowText()
@@ -135,7 +138,7 @@ func (svc *service) applyIndexSettingsLocked(params json.RawMessage) (setupInfo,
 		if err := next.validateAddedFolders(info.State.Index); err != nil {
 			return setupInfo{}, err
 		}
-		if err := writeJSON(svc.setupPath(), state); err != nil {
+		if err := svc.writeSetupStateLocked(state); err != nil {
 			return setupInfo{}, fmt.Errorf("保存索引设置失败：%w", err)
 		}
 	}
@@ -146,4 +149,18 @@ func (svc *service) applyIndexSettingsLocked(params json.RawMessage) (setupInfo,
 		return setupInfo{}, fmt.Errorf("索引设置尚未生效，请重试：%w", err)
 	}
 	return svc.setupInfoLocked()
+}
+
+// Acknowledge only after the runtime has loaded its database. A failed save
+// leaves the previous pending marker intact for a later retry.
+func (svc *service) recordAppliedIndexLocked(state setupState) error {
+	if state.PendingIndexUpdate == "" {
+		return nil
+	}
+	state.PendingIndexUpdate = ""
+	state.UpdatedAt = nowText()
+	if err := svc.writeSetupStateLocked(state); err != nil {
+		return fmt.Errorf("record applied index settings: %w", err)
+	}
+	return nil
 }

@@ -2,23 +2,16 @@ package main
 
 import (
 	"context"
-	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
-	"unicode/utf8"
 )
 
 const (
-	defaultSearchLimit   = 120
-	maxSearchLimit       = 500
-	searchConnectTimeout = 5 * time.Second
-	searchTimeout        = 15 * time.Second
+	defaultSearchLimit = 120
+	maxSearchLimit     = 500
 )
 
 type searchResult struct {
@@ -34,6 +27,8 @@ type searchResponse struct {
 	Query     string         `json:"query"`
 	Limit     int            `json:"limit"`
 	ScopePath string         `json:"scopePath"`
+	Offset    uint32         `json:"offset"`
+	Total     uint32         `json:"total"`
 	Results   []searchResult `json:"results"`
 }
 
@@ -41,156 +36,90 @@ func (svc *service) search(ctx context.Context, params json.RawMessage) (searchR
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := ctx.Err(); err != nil {
+		return searchResponse{}, svc.searchError(err)
+	}
+	response, err := parseSearchRequest(params)
+	if err != nil || response.Query == "" {
+		return response, err
+	}
+	text, err := scopedSearchText(response.Query, response.ScopePath)
+	if err != nil {
+		return searchResponse{}, err
+	}
+	request := indexQuery{Text: text, Limit: uint32(response.Limit), Offset: response.Offset}
+	page, err := svc.queries.query(ctx, svc.identity.InstanceName, request)
+	if err != nil {
+		return searchResponse{}, svc.searchError(err)
+	}
+	if err := validateSearchScope(response.ScopePath, page.Results); err != nil {
+		return searchResponse{}, err
+	}
+	response.Total, response.Results = page.Total, page.Results
+	return response, nil
+}
+
+func parseSearchRequest(params json.RawMessage) (searchResponse, error) {
 	var payload struct {
-		Query     string `json:"query"`
-		Limit     int    `json:"limit"`
-		ScopePath string `json:"scopePath"`
+		Query     string          `json:"query"`
+		Limit     int             `json:"limit"`
+		ScopePath string          `json:"scopePath"`
+		Offset    json.RawMessage `json:"offset"`
 	}
-	if err := json.Unmarshal(params, &payload); err != nil && len(params) > 0 {
-		return searchResponse{}, fmt.Errorf("invalid search payload: %w", err)
-	}
-	query := strings.TrimSpace(payload.Query)
-	scopePath, err := normalizeSearchScopePath(payload.ScopePath)
-	if err != nil {
-		return searchResponse{}, err
-	}
-	limit := normalizeLimit(payload.Limit)
-	if query == "" {
-		return searchResponse{Query: query, Limit: limit, ScopePath: scopePath, Results: []searchResult{}}, nil
-	}
-
-	release, err := svc.acquireSearchSlot(ctx)
-	if err != nil {
-		return searchResponse{}, fmt.Errorf("Everything search canceled: %w", err)
-	}
-	defer release()
-
-	esPath := svc.runtimeEsExePath()
-	runSearch := svc.searchExec
-	if runSearch == nil {
-		if _, statErr := os.Stat(esPath); statErr != nil {
-			message := strings.TrimSpace(svc.getRuntimeStartupError())
-			if message == "" {
-				message = statErr.Error()
-			}
-			return searchResponse{}, fmt.Errorf("Everything runtime is not ready: %s", message)
+	if len(params) != 0 {
+		if err := json.Unmarshal(params, &payload); err != nil {
+			return searchResponse{}, fmt.Errorf("invalid search payload: %w", err)
 		}
-		runSearch = runEverythingSearchCSV
 	}
-
-	text, err := runSearch(ctx, searchTimeout, esPath, svc.identity.InstanceName, query, limit, scopePath)
-	if err != nil {
-		if ctx.Err() != nil {
-			return searchResponse{}, fmt.Errorf("Everything search canceled: %w", ctx.Err())
+	var offset uint64
+	if payload.Offset != nil {
+		// A JSON null is not a number (unmarshalling straight to uint32 accepts it).
+		value, err := strconv.ParseUint(string(payload.Offset), 10, 32)
+		if err != nil {
+			return searchResponse{}, fmt.Errorf("search offset must be an integer from 0 to 4294967295")
 		}
-		if isEverythingIPCNotFound(err.Error()) {
-			if startupErr := strings.TrimSpace(svc.getRuntimeStartupError()); startupErr != "" {
-				return searchResponse{}, fmt.Errorf("Everything runtime is not ready: %s (%w)", startupErr, err)
-			}
+		offset = value
+	}
+	scope := strings.TrimSpace(payload.ScopePath)
+	if scope != "" {
+		path, err := normalizeExistingLocalPath(scope, "search scope path", true)
+		if err != nil {
+			return searchResponse{}, err
 		}
-		return searchResponse{}, fmt.Errorf("Everything search failed: %w", err)
+		scope = path
 	}
-	results, err := parseSearchCSVContext(ctx, text)
-	if err != nil {
-		return searchResponse{}, err
-	}
-	return searchResponse{Query: query, Limit: limit, ScopePath: scopePath, Results: results}, nil
+	return searchResponse{
+		Query: strings.TrimSpace(payload.Query), Limit: normalizeLimit(payload.Limit),
+		ScopePath: scope, Offset: uint32(offset), Results: []searchResult{},
+	}, nil
 }
 
-func runEverythingSearchCSV(ctx context.Context, timeout time.Duration, esPath string, instance string, query string, limit int, scopePath string) (string, error) {
-	args := everythingSearchArgs(instance, query, limit, scopePath)
-	return runCommandOutputContext(ctx, timeout, esPath, args...)
+func (svc *service) searchError(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("Everything search timed out: %w", err)
+	}
+	if errors.Is(err, context.Canceled) {
+		return fmt.Errorf("Everything search canceled: %w", err)
+	}
+	// A rebuild can own mu for minutes. Diagnostics must never extend the query budget.
+	if errors.Is(err, errIndexUnavailable) && svc.mu.TryRLock() {
+		defer svc.mu.RUnlock()
+		if message := strings.TrimSpace(svc.runtimeStartupError); message != "" {
+			return fmt.Errorf("Everything runtime is not ready: %s (%w)", message, err)
+		}
+	}
+	return fmt.Errorf("Everything search failed: %w", err)
 }
 
+// The lifecycle CLI still reports a missing runtime with exit code 8.
 func isEverythingIPCNotFound(message string) bool {
 	lower := strings.ToLower(message)
 	return strings.Contains(lower, "ipc window not found") || strings.Contains(lower, "error 8:")
-}
-
-func everythingSearchArgs(instance string, query string, limit int, scopePath string) []string {
-	args := []string{
-		"-instance", instance,
-		"-timeout", strconv.FormatInt(timeoutMilliseconds(searchConnectTimeout), 10),
-		// ES otherwise uses the console/system code page, which can lose Unicode names.
-		"-cp", "65001",
-		"-csv",
-		"-no-header",
-		"-name",
-		"-path-column",
-		"-size",
-		"-date-modified",
-		"-attributes",
-		"-n", strconv.Itoa(limit),
-	}
-	if strings.TrimSpace(scopePath) != "" {
-		args = append(args, "-path", scopePath)
-	}
-	return append(args, query)
-}
-
-func normalizeSearchScopePath(value string) (string, error) {
-	path := strings.TrimSpace(value)
-	if path == "" {
-		return "", nil
-	}
-	return normalizeExistingLocalPath(path, "search scope path", true)
-}
-
-func parseSearchCSV(text string) ([]searchResult, error) {
-	return parseSearchCSVContext(context.Background(), text)
-}
-
-func parseSearchCSVContext(ctx context.Context, text string) ([]searchResult, error) {
-	if !utf8.ValidString(text) {
-		return nil, fmt.Errorf("Everything search output must be UTF-8")
-	}
-	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(text, "\ufeff")))
-	reader.FieldsPerRecord = 5
-	reader.ReuseRecord = true
-	results := make([]searchResult, 0)
-	for {
-		if ctx != nil && ctx.Err() != nil {
-			return nil, fmt.Errorf("Everything search canceled: %w", ctx.Err())
-		}
-		record, err := reader.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("parse Everything search output failed: %w", err)
-		}
-		name, path := record[0], record[1]
-		fullPath := filepath.Join(path, name)
-		kind := resultKindFromAttributes(record[4])
-		results = append(results, searchResult{
-			Name:       name,
-			Path:       path,
-			FullPath:   fullPath,
-			Kind:       kind,
-			Size:       record[2],
-			ModifiedAt: record[3],
-		})
-	}
-	return results, nil
-}
-
-func resultKindFromAttributes(attrs string) string {
-	trimmed := strings.TrimSpace(attrs)
-	if trimmed == "" {
-		return "unknown"
-	}
-	if strings.ContainsAny(trimmed, "Dd") {
-		return "folder"
-	}
-	return "file"
 }
 
 func normalizeLimit(value int) int {
 	if value <= 0 {
 		return defaultSearchLimit
 	}
-	if value > maxSearchLimit {
-		return maxSearchLimit
-	}
-	return value
+	return min(value, maxSearchLimit)
 }

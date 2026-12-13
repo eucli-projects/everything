@@ -1,4 +1,4 @@
-//go:build windows && everything_integration
+//go:build windows && amd64 && everything_integration
 
 package main
 
@@ -41,62 +41,62 @@ func TestPortableIndexLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Cleanup(func() {
-		if err := svc.stopRuntimeLocked(); err != nil {
-			t.Error(err)
-		}
-	})
-	state := svc.defaultSetupState()
+
+	defaults := defaultIndexSettings()
+	fast := defaults
+	fast.FastSizeSort, fast.FastDateModifiedSort, fast.FastPathSort = true, true, true
+	excluded := defaults
+	excluded.ExcludedFolders = []string{"node_modules", ".git", "target", filepath.Join(scope, "自定义, 路径")}
 	rounds := []struct {
 		options  indexSettings
 		expected int
+		rebuild  bool
 	}{
-		{indexSettings{FastPathSort: true, FastSizeSort: true, FastDateModifiedSort: true}, 8},
-		{indexSettings{}, 8},
-		{indexSettings{ExcludedFolders: []string{"node_modules", ".git", "target", filepath.Join(scope, "自定义, 路径")}}, 3},
-		{indexSettings{}, 8},
+		{fast, 8, false},
+		{defaults, 8, false},
+		{indexSettings{IndexDateModified: true}, 8, false},
+		{indexSettings{}, 8, false},
+		{indexSettings{}, 8, false}, // cold startup with both columns already off
+		{indexSettings{IndexSize: true}, 8, false},
+		{defaults, 8, false},
+		{excluded, 3, true},
+		{defaults, 8, true},
+		{defaults, 8, false},
 	}
+	var previous *portableIndex
 	for i, round := range rounds {
-		state.stageIndexSettings(round.options)
-		if err := svc.stopRuntimeLocked(); err != nil {
-			t.Fatal(err)
+		if previous != nil {
+			previous.close(t)
+			if t.Failed() {
+				t.FailNow()
+			}
 		}
-		if err := svc.writeRuntimeConfigLocked(state); err != nil {
-			t.Fatal(err)
-		}
-		config, err := os.OpenFile(svc.runtimeConfigPath(), os.O_APPEND|os.O_WRONLY, 0600)
+		state, err := svc.readSetupStateLocked()
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, writeErr := fmt.Fprintf(config, "auto_include_fixed_volumes=0\r\nauto_include_fixed_refs_volumes=0\r\nauto_include_removable_volumes=0\r\nauto_include_removable_refs_volumes=0\r\nfolders=\"%s\"\r\nfolder_monitor_changes=0\r\n", iniValue(scope))
-		if err := config.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if writeErr != nil {
-			t.Fatal(writeErr)
-		}
-		args := svc.runtimeArgs(state)
-		if err := runDetached(svc.runtimeEverythingExePath(), args...); err != nil {
-			t.Fatal(err)
-		}
-		if err := svc.waitRuntimeReadyLocked(); err != nil {
-			t.Fatal(err)
-		}
-		state.PendingIndexUpdate = ""
-		search := func(q, folder string) []searchResult {
-			t.Helper()
-			params, err := json.Marshal(map[string]string{"query": q, "scopePath": folder})
-			if err != nil {
+		if state.stageIndexSettings(round.options) {
+			if err := svc.writeSetupStateLocked(state); err != nil {
 				t.Fatal(err)
 			}
-			hits, err := svc.search(context.Background(), params)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return hits.Results
 		}
-		hits := search("探针", "")
-		t.Logf("round %d, reindex=%t, hits=%d", i, slices.Contains(args, "-reindex"), len(hits))
+		state, err = svc.readSetupStateLocked()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rebuild := slices.Contains(svc.runtimeArgs(state), "-reindex"); rebuild != round.rebuild {
+			t.Fatalf("round %d: unexpected -reindex=%t", i, rebuild)
+		}
+		previous = startPortableIndex(t, svc, state, scope)
+		size, date := cachedPortableMetadata(t, svc, scope, marker)
+		if size != round.options.IndexSize || date != round.options.IndexDateModified {
+			t.Fatalf("round %d: actual cached size=%t date=%t; wanted %+v", i, size, date, round.options)
+		}
+		if err := svc.recordAppliedIndexLocked(state); err != nil {
+			t.Fatal(err)
+		}
+		hits := searchPortableIndex(t, svc, "探针", "")
+		t.Logf("round %d: reindex=%t cached size=%t date=%t hits=%d", i, round.rebuild, size, date, len(hits))
 		if len(hits) != round.expected {
 			t.Fatalf("got %d hits, want %d", len(hits), round.expected)
 		}
@@ -105,11 +105,59 @@ func TestPortableIndexLifecycle(t *testing.T) {
 				t.Fatalf("bad row: %+v", hit)
 			}
 		}
-		if dir := search("node_modules2", scope); len(dir) != 1 || dir[0].Kind != "folder" {
+		if i == 0 {
+			t.Run("Query2W", func(t *testing.T) { verifyPortableQuery2W(t, svc, scope, hits) })
+		}
+		if dir := searchPortableIndex(t, svc, "node_modules2", scope); len(dir) != 1 || dir[0].Kind != "folder" {
 			t.Fatalf("folder query: %+v", dir)
 		}
-		if kept := search("探针", filepath.Join(scope, "target2")); len(kept) != 1 {
-			t.Fatalf("scoped search: %+v", kept)
+	}
+}
+
+func searchPortableIndex(t *testing.T, svc *service, q, folder string) []searchResult {
+	t.Helper()
+	params, err := json.Marshal(map[string]string{"query": q, "scopePath": folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, err := svc.search(context.Background(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hits.Results
+}
+
+// With change monitoring disabled, indexed values remain at the DB snapshot
+// while unindexed values follow the file on disk. Checking that ES returns a
+// non-empty column alone cannot tell whether a policy actually took effect.
+func cachedPortableMetadata(t *testing.T, svc *service, scope, marker string) (size, date bool) {
+	t.Helper()
+	folder := filepath.Join(scope, "target2")
+	path := filepath.Join(folder, marker)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() searchResult {
+		t.Helper()
+		hits := searchPortableIndex(t, svc, "探针", folder)
+		if len(hits) != 1 || hits[0].Size == "" || hits[0].ModifiedAt == "" {
+			t.Fatalf("scoped metadata query: %+v", hits)
+		}
+		return hits[0]
+	}
+	write := func(content string, modified time.Time) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, modified, modified); err != nil {
+			t.Fatal(err)
 		}
 	}
+	before := read()
+	write("different size", info.ModTime().AddDate(-2, 0, 0))
+	after := read()
+	write("verified", info.ModTime())
+	return before.Size == after.Size, before.ModifiedAt == after.ModifiedAt
 }

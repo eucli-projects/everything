@@ -13,10 +13,9 @@ import (
 )
 
 const (
-	dataSchemaVersion     = 1
-	dataVersion           = 1
-	metaFile              = "_meta.json"
-	maxConcurrentSearches = 4
+	dataSchemaVersion = 1
+	dataVersion       = 1
+	metaFile          = "_meta.json"
 )
 
 type service struct {
@@ -29,14 +28,14 @@ type service struct {
 	mu                  sync.RWMutex
 	accessMu            sync.RWMutex
 	clipboardMu         sync.Mutex
-	searchSem           chan struct{}
+	queries             indexClient
 	shutdownCh          chan struct{}
-	searchExec          func(ctx context.Context, timeout time.Duration, esPath, instance, query string, limit int, scopePath string) (string, error)
 }
 
-// requestShutdown 通知正在轮询等待的运行时探测立即退出。
+// requestShutdown 取消运行时探测和搜索，并等到所有在途查询窗口已释放。
 func (svc *service) requestShutdown() {
 	close(svc.shutdownCh)
+	svc.queries.wait()
 }
 
 type metaDoc struct {
@@ -73,9 +72,9 @@ func newService() (*service, error) {
 		packageDir: packageAbs,
 		identity:   identity,
 		serviceOps: windowsGlobalServiceOps{},
-		searchSem:  make(chan struct{}, maxConcurrentSearches),
 		shutdownCh: make(chan struct{}),
 	}
+	svc.queries = indexClient{exec: queryIndex, shutdown: svc.shutdownCh}
 	svc.accessServer = newAccessServer(svc)
 	return svc, nil
 }
@@ -122,6 +121,8 @@ func (svc *service) dispatch(ctx context.Context, method string, params json.Raw
 	case "everything.search":
 		// 只读搜索不持有全局互斥锁，避免单次底层搜索阻塞健康检查、重启或其他搜索。
 		return svc.search(ctx, params)
+	case "everything.index.stats":
+		return svc.indexStats(ctx, params, svc.queries.count)
 	case "everything.setup.get":
 		svc.mu.RLock()
 		defer svc.mu.RUnlock()
@@ -158,24 +159,6 @@ func (svc *service) dispatch(ctx context.Context, method string, params json.Raw
 		return svc.saveExternalAccessPort(numberField(params, "port"))
 	default:
 		return nil, fmt.Errorf("unknown method: %s", method)
-	}
-}
-
-func (svc *service) getRuntimeStartupError() string {
-	svc.mu.RLock()
-	defer svc.mu.RUnlock()
-	return svc.runtimeStartupError
-}
-
-func (svc *service) acquireSearchSlot(ctx context.Context) (func(), error) {
-	if svc.searchSem == nil {
-		return func() {}, ctx.Err()
-	}
-	select {
-	case svc.searchSem <- struct{}{}:
-		return func() { <-svc.searchSem }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	}
 }
 

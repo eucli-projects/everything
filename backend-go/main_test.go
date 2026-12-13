@@ -37,29 +37,6 @@ func TestValidateVendorManifest(t *testing.T) {
 	}
 }
 
-func TestParseSearchCSV(t *testing.T) {
-	results, err := parseSearchCSV("file.txt,C:\\Temp,12,2026-01-02 03:04,A\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(results) != 1 || results[0].Name != "file.txt" || results[0].Path != "C:\\Temp" {
-		t.Fatalf("unexpected results: %+v", results)
-	}
-}
-
-func TestParseSearchCSVRemovesUTF8BOM(t *testing.T) {
-	results, err := parseSearchCSV("\ufeff\"@Danm龙 百变手鞠 2K.mp4\",\"D:\\edgedownload\\douyin\",10262384,2026/05/03 08:30,A\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(results) != 1 {
-		t.Fatalf("result count = %d, want 1", len(results))
-	}
-	if results[0].Name != "@Danm龙 百变手鞠 2K.mp4" || results[0].Path != "D:\\edgedownload\\douyin" {
-		t.Fatalf("unexpected UTF-8 result: %+v", results[0])
-	}
-}
-
 func TestSetupStateRoundTrip(t *testing.T) {
 	svc := testService(t)
 	state := svc.defaultSetupState()
@@ -260,63 +237,12 @@ func TestEverythingVersionProbeTimeoutBudgetMatchesEsTimeout(t *testing.T) {
 	}
 }
 
-func TestEverythingSearchArgsUsePathColumn(t *testing.T) {
-	args := everythingSearchArgs("everything-test-instance", "everything.exe", 10, "")
-	if !containsAll(strings.Join(args, "\n"), "-path-column", "everything.exe") {
-		t.Fatalf("search args missing expected path output column: %+v", args)
-	}
-	for _, arg := range args {
-		if arg == "-path" {
-			t.Fatalf("search args must not use -path search filter for output column: %+v", args)
-		}
-	}
-}
-
-func TestEverythingSearchArgsUseScopePathFilter(t *testing.T) {
-	scopePath := `D:\Projects`
-	args := everythingSearchArgs("everything-test-instance", "todo.md", 10, scopePath)
-	joined := strings.Join(args, "\n")
-	if !containsAll(joined, "-path-column", "-path", scopePath, "todo.md") {
-		t.Fatalf("search args missing scoped search contract: %+v", args)
-	}
-	for index, arg := range args {
-		if arg == "-path" && (index == len(args)-1 || args[index+1] != scopePath) {
-			t.Fatalf("search scope path must follow -path: %+v", args)
-		}
-	}
-}
-
-func TestEverythingSearchArgsReadFiveColumnsFromPipe(t *testing.T) {
-	args := everythingSearchArgs("everything-test-instance", "中文.mp4", 10, "")
-	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "-cp 65001 -csv -no-header -name -path-column -size -date-modified -attributes -n 10 中文.mp4") ||
-		strings.Contains(joined, "-export") || strings.Contains(joined, "-utf8-bom") {
-		t.Fatalf("unexpected piped CSV contract: %v", args)
-	}
-}
-
 func TestSearchTimeoutBudget(t *testing.T) {
 	if searchTimeout != 15*time.Second {
 		t.Fatalf("search timeout = %s, want 15s", searchTimeout)
 	}
 	if searchTimeout <= searchConnectTimeout {
-		t.Fatalf("search timeout (%s) must exceed es connection timeout (%s)", searchTimeout, searchConnectTimeout)
-	}
-	if commandTimeoutWithGrace(searchConnectTimeout) <= searchConnectTimeout {
-		t.Fatal("external command timeout must outlive es connection timeout")
-	}
-}
-
-func TestParseSearchCSVUsesAttributesWithoutStat(t *testing.T) {
-	results, err := parseSearchCSV("nonexistent-dir,Z:\\Missing,0,2026-01-02 03:04,D\nnonexistent-file.txt,Z:\\Missing,42,2026-01-02 03:04,A\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(results) != 2 {
-		t.Fatalf("result count = %d, want 2", len(results))
-	}
-	if results[0].Kind != "folder" || results[1].Kind != "file" {
-		t.Fatalf("unexpected kinds: %+v", results)
+		t.Fatalf("search timeout (%s) must exceed IPC send timeout (%s)", searchTimeout, searchConnectTimeout)
 	}
 }
 
@@ -324,17 +250,17 @@ func TestSearchDoesNotBlockHealthAccessOrConcurrentSearch(t *testing.T) {
 	svc := testService(t)
 	slowStarted := make(chan struct{})
 	releaseSlow := make(chan struct{})
-	svc.searchExec = func(ctx context.Context, _ time.Duration, _, _, query string, _ int, _ string) (string, error) {
-		if query == "slow" {
+	svc.queries.exec = func(ctx context.Context, _ string, req indexQuery) (indexPage, error) {
+		if req.Text == "slow" {
 			close(slowStarted)
 			select {
 			case <-releaseSlow:
-				return "slow.txt,C:\\Temp,10,2026-01-02 03:04,A\n", nil
+				return indexPage{Total: 1, Results: []searchResult{{Name: "slow.txt"}}}, nil
 			case <-ctx.Done():
-				return "", ctx.Err()
+				return indexPage{}, ctx.Err()
 			}
 		}
-		return "fast.txt,C:\\Temp,20,2026-01-02 03:04,A\n", nil
+		return indexPage{Total: 1, Results: []searchResult{{Name: "fast.txt"}}}, nil
 	}
 
 	slowDone := make(chan error, 1)
@@ -380,11 +306,11 @@ func TestSearchCancelsWhenCallerContextDisconnects(t *testing.T) {
 	svc := testService(t)
 	started := make(chan struct{})
 	canceledObserved := make(chan struct{})
-	svc.searchExec = func(ctx context.Context, _ time.Duration, _, _, _ string, _ int, _ string) (string, error) {
+	svc.queries.exec = func(ctx context.Context, _ string, _ indexQuery) (indexPage, error) {
 		close(started)
 		<-ctx.Done()
 		close(canceledObserved)
-		return "", ctx.Err()
+		return indexPage{}, ctx.Err()
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -400,7 +326,7 @@ func TestSearchCancelsWhenCallerContextDisconnects(t *testing.T) {
 	select {
 	case <-canceledObserved:
 	case <-time.After(2 * time.Second):
-		t.Fatal("searchExec did not observe context cancellation")
+		t.Fatal("index query did not observe context cancellation")
 	}
 	select {
 	case err := <-errCh:
@@ -419,7 +345,7 @@ func TestSearchSemaphoreRespectsContextCancellation(t *testing.T) {
 	allEntered := make(chan struct{})
 	var enteredMu sync.Mutex
 	enteredCount := 0
-	svc.searchExec = func(ctx context.Context, _ time.Duration, _, _, _ string, _ int, _ string) (string, error) {
+	svc.queries.exec = func(ctx context.Context, _ string, _ indexQuery) (indexPage, error) {
 		enteredMu.Lock()
 		enteredCount++
 		if enteredCount == maxConcurrentSearches {
@@ -428,9 +354,9 @@ func TestSearchSemaphoreRespectsContextCancellation(t *testing.T) {
 		enteredMu.Unlock()
 		select {
 		case <-release:
-			return "", nil
+			return indexPage{}, nil
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return indexPage{}, ctx.Err()
 		}
 	}
 
@@ -466,13 +392,13 @@ func TestWebSocketHandleConnectionDispatchesConcurrently(t *testing.T) {
 	svc := testService(t)
 	slowStarted := make(chan struct{})
 	releaseSlow := make(chan struct{})
-	svc.searchExec = func(ctx context.Context, _ time.Duration, _, _, _ string, _ int, _ string) (string, error) {
+	svc.queries.exec = func(ctx context.Context, _ string, _ indexQuery) (indexPage, error) {
 		close(slowStarted)
 		select {
 		case <-releaseSlow:
-			return "done.txt,C:\\Temp,1,2026-01-02 03:04,A\n", nil
+			return indexPage{Total: 1, Results: []searchResult{{Name: "done.txt"}}}, nil
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return indexPage{}, ctx.Err()
 		}
 	}
 
@@ -521,6 +447,10 @@ func TestWebSocketHandleConnectionDispatchesConcurrently(t *testing.T) {
 	}
 	if second.ID != "req-slow" || !second.OK {
 		t.Fatalf("second response = %+v, want req-slow ok", second)
+	}
+	page, ok := second.Result.(map[string]any)
+	if !ok || page["total"] != float64(1) || page["offset"] != float64(0) {
+		t.Fatalf("legacy WS request needs numeric pagination defaults: %+v", second.Result)
 	}
 }
 
@@ -670,9 +600,9 @@ func testService(t *testing.T) *service {
 		packageDir: t.TempDir(),
 		identity:   identity,
 		serviceOps: fakeGlobalServiceOps{},
-		searchSem:  make(chan struct{}, maxConcurrentSearches),
 		shutdownCh: make(chan struct{}),
 	}
+	svc.queries = indexClient{exec: queryIndex, shutdown: svc.shutdownCh}
 	svc.accessServer = newAccessServer(svc)
 	return svc
 }

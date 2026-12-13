@@ -19,7 +19,9 @@ func (cfg indexSettings) iniLines() []string {
 		quoted = append(quoted, `"`+iniValue(path)+`"`)
 	}
 	return []string{
-		"index_size=1", "index_date_modified=1",
+		"index_size=" + iniFlag(cfg.IndexSize),
+		"index_date_modified=" + iniFlag(cfg.IndexDateModified),
+		"index_recent_changes=1",
 		"fast_path_sort=" + iniFlag(cfg.FastPathSort),
 		"fast_size_sort=" + iniFlag(cfg.FastSizeSort),
 		"fast_date_modified_sort=" + iniFlag(cfg.FastDateModifiedSort),

@@ -221,11 +221,11 @@ func TestAccessServerHTTPClientDisconnectCancelsSearch(t *testing.T) {
 	svc := testService(t)
 	started := make(chan struct{})
 	canceled := make(chan struct{})
-	svc.searchExec = func(ctx context.Context, _ time.Duration, _, _, _ string, _ int, _ string) (string, error) {
+	svc.queries.exec = func(ctx context.Context, _ string, _ indexQuery) (indexPage, error) {
 		close(started)
 		<-ctx.Done()
 		close(canceled)
-		return "", ctx.Err()
+		return indexPage{}, ctx.Err()
 	}
 
 	port, key := startAccessForTest(t, svc)
@@ -249,7 +249,7 @@ func TestAccessServerHTTPClientDisconnectCancelsSearch(t *testing.T) {
 	select {
 	case <-started:
 	case <-time.After(2 * time.Second):
-		t.Fatal("HTTP search did not reach searchExec")
+		t.Fatal("HTTP search did not reach index query")
 	}
 	cancel()
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -110,34 +111,95 @@ func shouldWatchStdinEOF(raw string) bool {
 	}
 }
 
-func handleConnection(conn *websocket.Conn, svc *service) {
-	connCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	defer func() { _ = conn.Close() }()
+type wsDispatcher interface {
+	dispatchSafe(context.Context, string, json.RawMessage) (any, error)
+}
 
+// A distinct owner for each use of an ID, including non-cancellable calls.
+type wsCall struct {
+	cancelSearch context.CancelFunc
+}
+
+func cancelWSSearch(pending *sync.Map, id string) {
+	owner, ok := pending.Load(id)
+	if !ok {
+		return
+	}
+	call := owner.(*wsCall)
+	if call.cancelSearch != nil && pending.CompareAndDelete(id, call) {
+		call.cancelSearch()
+	}
+}
+
+func (call *wsCall) dispatch(ctx context.Context, svc wsDispatcher, frame requestFrame) *responseFrame {
+	if call.cancelSearch != nil {
+		defer call.cancelSearch()
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	result, err := svc.dispatchSafe(ctx, frame.Method, frame.Params)
+	if ctx.Err() != nil {
+		return nil // Don't queue discarded results behind another writer.
+	}
+	response := &responseFrame{ID: frame.ID, Type: "response", OK: err == nil, Result: result}
+	if err != nil {
+		response.Error = map[string]any{"message": err.Error()}
+	}
+	return response
+}
+
+func handleConnection(conn *websocket.Conn, svc wsDispatcher) {
+	connCtx, cancel := context.WithCancel(context.Background())
+	defer func() { _ = conn.Close() }()
+	defer cancel()
+
+	var pending sync.Map // connection-local ID -> *wsCall
 	var writeMu sync.Mutex
 	for {
 		var frame requestFrame
 		if err := conn.ReadJSON(&frame); err != nil {
 			return
 		}
-		if frame.ID == "" || frame.Type != "request" {
+		if frame.ID == "" {
+			continue
+		}
+		switch frame.Type {
+		case "cancel":
+			cancelWSSearch(&pending, frame.ID)
+			continue
+		case "request":
+			// Only this reader registers calls. A duplicate must not replace its owner.
+			if _, busy := pending.Load(frame.ID); busy {
+				continue
+			}
+		default:
 			continue
 		}
 
-		req := frame
+		ctx := connCtx
+		call := &wsCall{}
+		if frame.Method == "everything.search" {
+			ctx, call.cancelSearch = context.WithCancel(connCtx)
+		}
+		// Register before dispatch so even an immediately following cancel is effective.
+		pending.Store(frame.ID, call)
 		go func() {
-			result, err := svc.dispatchSafe(connCtx, req.Method, req.Params)
-			if connCtx.Err() != nil {
+			response := call.dispatch(ctx, svc, frame)
+			if response == nil {
 				return
 			}
-			response := responseFrame{ID: req.ID, Type: "response", OK: err == nil, Result: result}
-			if err != nil {
-				response.Error = map[string]any{"message": err.Error()}
-			}
 			writeMu.Lock()
-			_ = conn.WriteJSON(response)
-			writeMu.Unlock()
+			defer writeMu.Unlock()
+			// Either cancel or this writer wins, never both. A late completion cannot
+			// consume a new call that has since been assigned the same ID.
+			if !pending.CompareAndDelete(frame.ID, call) || connCtx.Err() != nil {
+				return
+			}
+			if err := conn.WriteJSON(response); err != nil {
+				cancel()
+				_ = conn.Close()
+			}
 		}()
 	}
 }
