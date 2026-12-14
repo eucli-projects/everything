@@ -93,6 +93,10 @@ impl<E: Clone + Send + 'static> BackendProcessState<E> {
         self.inner.runtime_error()
     }
 
+    pub(crate) fn current_endpoint(&self) -> Option<E> {
+        self.inner.endpoint()
+    }
+
     pub(crate) fn set_runtime_error(&self, value: String) {
         self.inner.set_runtime_error(value);
     }
@@ -280,5 +284,18 @@ mod tests {
         assert!(state.inner.child.lock().expect("child lock").is_none());
         assert!(state.inner.stdin.lock().expect("stdin lock").is_none());
         assert!(state.inner.endpoint().is_none());
+    }
+
+    #[test]
+    fn current_endpoint_reflects_non_blocking_ready_snapshot() {
+        let state: BackendProcessState<String> = BackendProcessState::default();
+        assert!(state.current_endpoint().is_none());
+        state.inner.set_endpoint("ws://127.0.0.1:41234".to_string());
+        assert_eq!(
+            state.current_endpoint().as_deref(),
+            Some("ws://127.0.0.1:41234")
+        );
+        state.inner.clear_endpoint();
+        assert!(state.current_endpoint().is_none());
     }
 }
