@@ -26,6 +26,10 @@
         {
           "from": "vendor/everything/windows-x64",
           "to": "vendor/everything/windows-x64"
+        },
+        {
+          "from": "fw-capabilities.json",
+          "to": "fw-capabilities.json"
         }
       ]
     },
@@ -53,6 +57,10 @@
         {
           "from": "vendor/everything/windows-x64",
           "to": "vendor/everything/windows-x64"
+        },
+        {
+          "from": "fw-capabilities.json",
+          "to": "fw-capabilities.json"
         }
       ]
     }

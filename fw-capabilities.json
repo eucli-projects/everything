@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "1.0.0",
+  "services": [
+    {
+      "protocol": "text-selection.actions",
+      "version": "1.0.0"
+    }
+  ]
+}
