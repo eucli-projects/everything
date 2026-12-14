@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,18 +51,9 @@ func run() error {
 		return fmt.Errorf("failed to bind local websocket: %w", err)
 	}
 
-	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("token") != token {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		go handleConnection(conn, svc)
-	})}
+	server := &http.Server{
+		Handler: newBackendHTTPHandler(svc, token),
+	}
 
 	var shutdownOnce sync.Once
 	shutdown := func(reason string) {
@@ -83,6 +75,50 @@ func run() error {
 		return err
 	}
 	return nil
+}
+
+func newBackendHTTPHandler(svc *service, token string) http.Handler {
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/setup-status" {
+			handleInternalSetupStatus(w, r, svc, token)
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("token")), []byte(token)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		go handleConnection(conn, svc)
+	})
+}
+
+func handleInternalSetupStatus(w http.ResponseWriter, r *http.Request, svc *service, token string) {
+	provided := strings.TrimSpace(r.Header.Get("X-FW-Session-Token"))
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(token)) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	svc.mu.RLock()
+	info, err := svc.setupInfoLocked()
+	svc.mu.RUnlock()
+	if err != nil {
+		http.Error(w, "failed to query setup status", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(struct {
+		Configured bool `json:"configured"`
+	}{
+		Configured: info.Configured,
+	})
 }
 
 func watchLifecycleShutdown(shutdown func(reason string)) {

@@ -251,8 +251,18 @@ export function App() {
       if (!cancelled) handleRuntimeCommand(event.payload)
     })
       .then(nextUnlisten => {
-        if (cancelled) nextUnlisten()
-        else unlisten = nextUnlisten
+        if (cancelled) {
+          nextUnlisten()
+          return
+        }
+        unlisten = nextUnlisten
+        void invoke<string | null>('fw_command_listener_ready')
+          .then(pendingQuery => {
+            if (!cancelled && pendingQuery !== null) {
+              handleRuntimeCommand({ command: 'publish', searchQuery: pendingQuery })
+            }
+          })
+          .catch(() => {})
       })
       .catch(() => {})
     return () => {

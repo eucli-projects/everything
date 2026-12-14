@@ -6,11 +6,13 @@ use tauri::Manager;
 use crate::backend_sidecar::{stop_everything_runtime, BackendState};
 use crate::fw_window::{report_current_window_bounds, FwWindowState};
 use crate::single_instance;
+use crate::text_selection_service::TextSelectionServiceState;
 
 #[derive(Clone)]
 pub(crate) struct ShutdownState {
     backend: Arc<BackendState>,
     window: Arc<FwWindowState>,
+    text_selection: Arc<TextSelectionServiceState>,
     desktop_identifier: Arc<String>,
     shutting_down: Arc<AtomicBool>,
 }
@@ -19,11 +21,13 @@ impl ShutdownState {
     pub(crate) fn new(
         backend: Arc<BackendState>,
         window: Arc<FwWindowState>,
+        text_selection: Arc<TextSelectionServiceState>,
         desktop_identifier: String,
     ) -> Self {
         Self {
             backend,
             window,
+            text_selection,
             desktop_identifier: Arc::new(desktop_identifier),
             shutting_down: Arc::new(AtomicBool::new(false)),
         }
@@ -37,6 +41,7 @@ impl ShutdownState {
         if self.shutting_down.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.text_selection.stop();
         if let Some(window) = app.get_webview_window("main") {
             report_current_window_bounds(&window, &self.window);
         }

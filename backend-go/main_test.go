@@ -167,6 +167,109 @@ func TestSetupInfoReusesExistingGlobalService(t *testing.T) {
 	}
 }
 
+func TestInternalSetupStatusEndpointReflectsConfiguredStateWithoutAutoAuth(t *testing.T) {
+	svc := testService(t)
+	const sessionToken = "test-session-token-secret"
+	ts := httptest.NewServer(newBackendHTTPHandler(svc, sessionToken))
+	defer ts.Close()
+
+	// 1. 缺少或错误令牌必须返回 401
+	resp, err := http.Get(ts.URL + "/internal/setup-status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("missing token status = %d, want 401", resp.StatusCode)
+	}
+
+	reqBad, err := http.NewRequest(http.MethodGet, ts.URL+"/internal/setup-status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqBad.Header.Set("X-FW-Session-Token", "wrong-token")
+	respBad, err := http.DefaultClient.Do(reqBad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respBad.Body.Close()
+	if respBad.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong token status = %d, want 401", respBad.StatusCode)
+	}
+
+	// 2. 非 GET 方法必须返回 405
+	reqPost, err := http.NewRequest(http.MethodPost, ts.URL+"/internal/setup-status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqPost.Header.Set("X-FW-Session-Token", sessionToken)
+	respPost, err := http.DefaultClient.Do(reqPost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respPost.Body.Close()
+	if respPost.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("POST status = %d, want 405", respPost.StatusCode)
+	}
+
+	fetchStatus := func(targetURL string) bool {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, targetURL+"/internal/setup-status", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-FW-Session-Token", sessionToken)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("GET /internal/setup-status status = %d, want 200", res.StatusCode)
+		}
+		var payload struct {
+			Configured bool `json:"configured"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&payload); err != nil {
+			t.Fatalf("decode setup status failed: %v", err)
+		}
+		return payload.Configured
+	}
+
+	// 3. 全新未授权实例：configured=false，且不会自动创建授权配置文件
+	if fetchStatus(ts.URL) {
+		t.Fatal("fresh unconfigured instance must report configured=false")
+	}
+	if _, err := os.Stat(svc.setupPath()); !os.IsNotExist(err) {
+		t.Fatalf("querying setup status must not auto-create setup file, stat err=%v", err)
+	}
+
+	// 4. 已有合法配置文件：configured=true
+	state := svc.defaultSetupState()
+	state.EnabledAt = nowText()
+	if err := writeJSON(svc.setupPath(), state); err != nil {
+		t.Fatal(err)
+	}
+	if !fetchStatus(ts.URL) {
+		t.Fatal("configured instance must report configured=true")
+	}
+
+	// 5. 已存在全局服务复用场景：configured=true
+	svcReused := testService(t)
+	writeVendor(t, svcReused.vendorDir(), map[string]string{
+		"Everything.exe":         "runtime",
+		"es.exe":                 "cli",
+		"License.txt":            "license",
+		"THIRD_PARTY_NOTICES.md": "notices",
+	})
+	svcReused.serviceOps = fakeGlobalServiceOps{exists: true, executable: svcReused.runtimeEverythingExePath()}
+	tsReused := httptest.NewServer(newBackendHTTPHandler(svcReused, sessionToken))
+	defer tsReused.Close()
+	if !fetchStatus(tsReused.URL) {
+		t.Fatal("reused global service instance must report configured=true")
+	}
+}
+
 func TestNormalizeExistingLocalPathRequiresFolder(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "file.txt")
