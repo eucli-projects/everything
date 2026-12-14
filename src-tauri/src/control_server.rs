@@ -1,37 +1,26 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tauri::Manager;
 
-use crate::fw_window::{apply_control_action, publish_search, FwWindowState};
+use crate::backend_sidecar::BackendState;
+use crate::fw_window::{apply_control_action, FwWindowState};
+use crate::text_selection_service::{
+    constant_time_eq, TextSelectionServiceState, TEXT_SELECTION_PROTOCOL, TEXT_SELECTION_VERSION,
+};
 
 pub(crate) const EVERYTHING_APP_ID: &str = "everything";
-const PUBLISH_SEARCH_CAPABILITY_ID: &str = "publish-search";
-const PUBLISH_SEARCH_COMMAND: &str = "publish";
-const DECLARATION_KIND_CAPABILITY: &str = "capability";
-const DECLARATION_KIND_HOST_SHORTCUT: &str = "hostShortcut";
+const FW_CONTROL_SERVER_ID: &str = "fw-control";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AppCommandDescriptor {
     pub(crate) id: &'static str,
     pub(crate) title: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) kind: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) description: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) config_fields: Option<&'static [AppCommandConfigField]>,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AppCommandConfigField {
-    pub(crate) id: &'static str,
-    pub(crate) label: &'static str,
-    pub(crate) option_source: &'static str,
 }
 
 #[derive(Clone, Serialize)]
@@ -58,18 +47,6 @@ struct ControlClientResponse {
     protocol_version: Option<u32>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ControlPayload {
-    action: Option<String>,
-    command: Option<String>,
-    capability_id: Option<String>,
-    input: Option<serde_json::Value>,
-    #[serde(rename = "config")]
-    _config: Option<serde_json::Value>,
-    search_query: Option<serde_json::Value>,
-}
-
 struct ControlRequest {
     method: String,
     path: String,
@@ -82,46 +59,16 @@ pub(crate) fn available_commands() -> Vec<AppCommandDescriptor> {
         AppCommandDescriptor {
             id: "open-search",
             title: "打开 Everything 搜索",
-            kind: Some(DECLARATION_KIND_HOST_SHORTCUT),
-            description: None,
-            config_fields: None,
         },
         AppCommandDescriptor {
             id: "focus-query",
             title: "聚焦搜索框",
-            kind: Some(DECLARATION_KIND_HOST_SHORTCUT),
-            description: None,
-            config_fields: None,
         },
         AppCommandDescriptor {
             id: "show-setup",
             title: "打开 Everything 设置",
-            kind: Some(DECLARATION_KIND_HOST_SHORTCUT),
-            description: None,
-            config_fields: None,
-        },
-        AppCommandDescriptor {
-            id: PUBLISH_SEARCH_CAPABILITY_ID,
-            title: "Everything 搜索",
-            kind: Some(DECLARATION_KIND_CAPABILITY),
-            description: Some("在 Everything 中搜索文件"),
-            config_fields: Some(&[]),
         },
     ]
-}
-
-fn available_host_shortcuts() -> Vec<AppCommandDescriptor> {
-    available_commands()
-        .into_iter()
-        .filter(|command| command.kind == Some(DECLARATION_KIND_HOST_SHORTCUT))
-        .collect()
-}
-
-fn available_capabilities() -> Vec<AppCommandDescriptor> {
-    available_commands()
-        .into_iter()
-        .filter(|command| command.kind == Some(DECLARATION_KIND_CAPABILITY))
-        .collect()
 }
 
 pub(crate) fn random_token(prefix: &str) -> String {
@@ -142,7 +89,7 @@ fn hex_token(bytes: &[u8]) -> String {
 
 pub(crate) fn start_control_server(
     app: tauri::AppHandle,
-    window_state: std::sync::Arc<FwWindowState>,
+    window_state: Arc<FwWindowState>,
     config: ControlServerConfig,
 ) -> Result<ControlEndpoint, String> {
     let listener =
@@ -263,107 +210,99 @@ fn handle_control_connection(
         }
     };
 
+    let (status, body) = dispatch_control_request(
+        &request,
+        expected_token,
+        app_id,
+        server_id,
+        |protocol, version| lookup_app_service_connection(app, protocol, version),
+        |action, command| apply_control_action(app, window_state, action, command),
+    );
+    write_control_response(&mut stream, status, body);
+}
+
+fn lookup_app_service_connection(
+    app: &tauri::AppHandle,
+    protocol: &str,
+    version: &str,
+) -> Option<serde_json::Value> {
+    if protocol != TEXT_SELECTION_PROTOCOL || version != TEXT_SELECTION_VERSION {
+        return None;
+    }
+    let backend_state = app.state::<Arc<BackendState>>();
+    if !backend_state.inner().is_ready() {
+        return None;
+    }
+    let text_selection_state = app.state::<Arc<TextSelectionServiceState>>();
+    text_selection_state.inner().connection_json()
+}
+
+fn dispatch_control_request(
+    request: &ControlRequest,
+    expected_token: &str,
+    app_id: &str,
+    server_id: &str,
+    lookup_service: impl FnOnce(&str, &str) -> Option<serde_json::Value>,
+    apply_window: impl FnOnce(&str, Option<&str>) -> Result<(), String>,
+) -> (u16, serde_json::Value) {
     if request.path != "/control" {
-        write_control_response(
-            &mut stream,
+        return (
             404,
             serde_json::json!({ "ok": false, "error": "控制入口不存在" }),
         );
-        return;
     }
     if request.method != "POST" {
-        write_control_response(
-            &mut stream,
+        return (
             405,
             serde_json::json!({ "ok": false, "error": "控制入口只接受 POST" }),
         );
-        return;
     }
-    if request.token != expected_token {
-        write_control_response(
-            &mut stream,
+    if !constant_time_eq(&request.token, expected_token) {
+        return (
             401,
             serde_json::json!({ "ok": false, "error": "控制令牌无效" }),
         );
-        return;
     }
 
-    let payload = match parse_control_payload(&request.body) {
-        Ok(payload) => payload,
-        Err(error) => {
-            write_control_response(
-                &mut stream,
-                400,
-                serde_json::json!({ "ok": false, "error": error }),
-            );
-            return;
-        }
-    };
-    let action = payload
-        .action
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("show");
-    let command = payload.command.as_deref();
-
-    if action == "describeCapabilities" {
-        write_control_response(
-            &mut stream,
-            200,
-            serde_json::json!({
-                "ok": true,
-                "appId": app_id,
-                "serverId": server_id,
-                "protocolVersion": 1,
-                "capabilities": available_capabilities()
-            }),
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&request.body) else {
+        return (
+            400,
+            serde_json::json!({ "ok": false, "error": "控制请求格式错误" }),
         );
-        return;
-    }
+    };
+    let Some(obj) = value.as_object() else {
+        return (
+            400,
+            serde_json::json!({ "ok": false, "error": "控制请求格式错误" }),
+        );
+    };
+    let action = obj
+        .get("action")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or("show");
+    let command = obj.get("command").and_then(|v| v.as_str());
 
     if action == "describeHostShortcuts" {
-        write_control_response(
-            &mut stream,
+        return (
             200,
             serde_json::json!({
                 "ok": true,
                 "appId": app_id,
                 "serverId": server_id,
                 "protocolVersion": 1,
-                "hostShortcuts": available_host_shortcuts()
+                "hostShortcuts": available_commands()
             }),
         );
-        return;
     }
 
-    if action == "invokeCapability" {
-        match handle_invoke_capability(app, window_state, &payload) {
-            Ok(response) => write_control_response(&mut stream, 200, response),
-            Err(error) => write_control_response(
-                &mut stream,
-                400,
-                serde_json::json!({ "ok": false, "error": error }),
-            ),
-        }
-        return;
+    if action == "getServiceConnection" {
+        return resolve_service_connection_reply(server_id, &value, lookup_service);
     }
 
-    if action == PUBLISH_SEARCH_COMMAND {
-        match handle_publish_action(app, window_state, &payload) {
-            Ok(response) => write_control_response(&mut stream, 200, response),
-            Err(error) => write_control_response(
-                &mut stream,
-                400,
-                serde_json::json!({ "ok": false, "error": error }),
-            ),
-        }
-        return;
-    }
-
-    match apply_control_action(app, window_state, action, command, None) {
-        Ok(()) => write_control_response(
-            &mut stream,
+    match apply_window(action, command) {
+        Ok(()) => (
             200,
             serde_json::json!({
                 "ok": true,
@@ -372,89 +311,74 @@ fn handle_control_connection(
                 "protocolVersion": 1
             }),
         ),
-        Err(error) => write_control_response(
-            &mut stream,
-            400,
-            serde_json::json!({ "ok": false, "error": error }),
-        ),
+        Err(error) => (400, serde_json::json!({ "ok": false, "error": error })),
     }
 }
 
-fn handle_invoke_capability(
-    app: &tauri::AppHandle,
-    window_state: &FwWindowState,
-    payload: &ControlPayload,
-) -> Result<serde_json::Value, String> {
-    validate_publish_capability_id(payload.capability_id.as_deref())?;
-
-    let query = extract_capability_search_query(payload.input.as_ref())?;
-    publish_search(app, window_state, &query)?;
-
-    Ok(serde_json::json!({
-        "ok": true,
-        "accepted": true,
-        "capabilityId": PUBLISH_SEARCH_CAPABILITY_ID,
-        "text": capability_accepted_text(&query),
-    }))
-}
-
-fn handle_publish_action(
-    app: &tauri::AppHandle,
-    window_state: &FwWindowState,
-    payload: &ControlPayload,
-) -> Result<serde_json::Value, String> {
-    let query = extract_search_query(payload)?.unwrap_or_default();
-    publish_search(app, window_state, &query)?;
-
-    Ok(serde_json::json!({
-        "ok": true,
-        "accepted": true,
-        "text": capability_accepted_text(&query),
-    }))
-}
-
-fn parse_control_payload(body: &[u8]) -> Result<ControlPayload, String> {
-    serde_json::from_slice::<ControlPayload>(body).map_err(|_| "控制请求格式错误".to_string())
-}
-
-fn extract_search_query(payload: &ControlPayload) -> Result<Option<String>, String> {
-    match &payload.search_query {
-        None => Ok(None),
-        Some(value) => value
-            .as_str()
-            .map(|query| Some(query.to_string()))
-            .ok_or_else(|| "searchQuery 必须是字符串".to_string()),
+fn resolve_service_connection_reply(
+    server_id: &str,
+    payload: &serde_json::Value,
+    lookup: impl FnOnce(&str, &str) -> Option<serde_json::Value>,
+) -> (u16, serde_json::Value) {
+    if server_id != FW_CONTROL_SERVER_ID {
+        return (
+            403,
+            serde_json::json!({
+                "error": {
+                    "code": "FW_APP_SERVICE_UNAVAILABLE",
+                    "message": "仅宿主控制通道允许获取业务服务连接信息"
+                }
+            }),
+        );
     }
-}
 
-fn extract_capability_search_query(input: Option<&serde_json::Value>) -> Result<String, String> {
-    match input {
-        None | Some(serde_json::Value::Null) => Ok(String::new()),
-        Some(serde_json::Value::String(text)) => Ok(text.clone()),
-        Some(serde_json::Value::Object(value)) => match value.get("text") {
-            Some(serde_json::Value::String(text)) => Ok(text.clone()),
-            _ => Err("输入格式错误".to_string()),
-        },
-        Some(_) => Err("输入格式错误".to_string()),
-    }
-}
-
-fn validate_publish_capability_id(capability_id: Option<&str>) -> Result<&str, String> {
-    let capability_id = capability_id
+    let protocol = payload
+        .get("protocol")
+        .and_then(|v| v.as_str())
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "capabilityId 不能为空".to_string())?;
-    if capability_id != PUBLISH_SEARCH_CAPABILITY_ID {
-        return Err(format!("未知能力编号: {capability_id}"));
-    }
-    Ok(capability_id)
-}
+        .filter(|v| !v.is_empty());
+    let version = payload
+        .get("version")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let (Some(protocol), Some(version)) = (protocol, version) else {
+        return (
+            502,
+            serde_json::json!({
+                "error": {
+                    "code": "FW_APP_CONNECTION_INFO_FAILED",
+                    "message": "getServiceConnection 缺少有效的 protocol 或 version 字段"
+                }
+            }),
+        );
+    };
 
-fn capability_accepted_text(query: &str) -> String {
-    if query.trim().is_empty() {
-        "已打开 Everything 搜索".to_string()
-    } else {
-        format!("已在 Everything 中搜索 {query}")
+    if protocol != TEXT_SELECTION_PROTOCOL || version != TEXT_SELECTION_VERSION {
+        return (
+            503,
+            serde_json::json!({
+                "error": {
+                    "code": "FW_APP_SERVICE_UNAVAILABLE",
+                    "message": format!("Everything 未提供服务 {protocol}@{version}")
+                }
+            }),
+        );
+    }
+
+    match lookup(protocol, version) {
+        Some(connection) if connection.is_object() => {
+            (200, serde_json::json!({ "connection": connection }))
+        }
+        _ => (
+            503,
+            serde_json::json!({
+                "error": {
+                    "code": "FW_APP_SERVICE_NOT_READY",
+                    "message": "Everything 业务服务尚未就绪"
+                }
+            }),
+        ),
     }
 }
 
@@ -544,13 +468,16 @@ fn write_control_response(stream: &mut TcpStream, status: u16, body: serde_json:
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
     let payload = body.to_string();
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         payload.len(),
     );
     let _ = stream.write_all(head.as_bytes());
@@ -568,109 +495,228 @@ fn write_stdout_json_line(value: serde_json::Value) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn lists_publish_search_as_capability_only() {
-        let capabilities = available_capabilities();
+    fn control_req(method: &str, path: &str, token: &str, body: &str) -> ControlRequest {
+        ControlRequest {
+            method: method.to_string(),
+            path: path.to_string(),
+            token: token.to_string(),
+            body: body.as_bytes().to_vec(),
+        }
+    }
 
-        assert_eq!(capabilities.len(), 1);
-        assert_eq!(capabilities[0].id, PUBLISH_SEARCH_CAPABILITY_ID);
-        assert_eq!(capabilities[0].title, "Everything 搜索");
-        assert_eq!(capabilities[0].kind, Some(DECLARATION_KIND_CAPABILITY));
-        assert_eq!(
-            capabilities[0].description,
-            Some("在 Everything 中搜索文件")
+    #[test]
+    fn available_commands_contains_only_host_shortcuts() {
+        let commands = available_commands();
+        let ids: Vec<&str> = commands.iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec!["open-search", "focus-query", "show-setup"]);
+        let serialized = serde_json::to_value(&commands).expect("serialize commands");
+        let list = serialized.as_array().expect("commands array");
+        for item in list {
+            assert!(item.get("kind").is_none(), "宿主快捷命令不含旧 kind 字段");
+            assert!(
+                item.get("configFields").is_none(),
+                "宿主快捷命令不含旧 configFields 字段"
+            );
+        }
+    }
+
+    #[test]
+    fn get_service_connection_returns_connection_when_ready() {
+        let expected = serde_json::json!({
+            "transport": "http",
+            "baseUrl": "http://127.0.0.1:41234/fw-services/text-selection.actions/1.0.0",
+            "auth": { "type": "bearer", "token": "everything-tsa-test" }
+        });
+        let (status, body) = resolve_service_connection_reply(
+            FW_CONTROL_SERVER_ID,
+            &serde_json::json!({
+                "action": "getServiceConnection",
+                "protocol": "text-selection.actions",
+                "version": "1.0.0"
+            }),
+            |protocol, version| {
+                assert_eq!(protocol, "text-selection.actions");
+                assert_eq!(version, "1.0.0");
+                Some(expected.clone())
+            },
         );
-        assert!(capabilities[0]
-            .config_fields
-            .as_ref()
-            .is_some_and(|fields| fields.is_empty()));
+        assert_eq!(status, 200);
+        assert_eq!(body["connection"], expected);
+        assert!(body.get("error").is_none());
     }
 
     #[test]
-    fn lists_existing_commands_as_host_shortcuts_only() {
-        let host_shortcuts = available_host_shortcuts();
-
-        assert_eq!(host_shortcuts.len(), 3);
-        assert!(host_shortcuts
-            .iter()
-            .all(|command| command.kind == Some(DECLARATION_KIND_HOST_SHORTCUT)));
-        assert!(!host_shortcuts
-            .iter()
-            .any(|command| command.id == PUBLISH_SEARCH_CAPABILITY_ID));
-    }
-
-    #[test]
-    fn extracts_capability_query_from_text_input() {
-        assert_eq!(
-            extract_capability_search_query(Some(&serde_json::json!("abc"))).unwrap(),
-            "abc"
+    fn get_service_connection_returns_not_ready_without_connection_key() {
+        let (status, body) = resolve_service_connection_reply(
+            FW_CONTROL_SERVER_ID,
+            &serde_json::json!({
+                "action": "getServiceConnection",
+                "protocol": "text-selection.actions",
+                "version": "1.0.0"
+            }),
+            |_, _| None,
         );
+        assert_eq!(status, 503);
+        assert_eq!(body["error"]["code"], "FW_APP_SERVICE_NOT_READY");
+        assert!(body.get("connection").is_none());
     }
 
     #[test]
-    fn extracts_capability_query_from_object_text_input() {
-        assert_eq!(
-            extract_capability_search_query(Some(&serde_json::json!({ "text": "abc" }))).unwrap(),
-            "abc"
+    fn get_service_connection_rejects_unsupported_protocol_or_version() {
+        for (protocol, version) in [
+            ("text-selection.actions", "2.0.0"),
+            ("filesystem.search", "1.0.0"),
+        ] {
+            let (status, body) = resolve_service_connection_reply(
+                FW_CONTROL_SERVER_ID,
+                &serde_json::json!({
+                    "action": "getServiceConnection",
+                    "protocol": protocol,
+                    "version": version
+                }),
+                |_, _| panic!("不支持的协议版本不应触发后台查询"),
+            );
+            assert_eq!(status, 503);
+            assert_eq!(body["error"]["code"], "FW_APP_SERVICE_UNAVAILABLE");
+            assert!(body.get("connection").is_none());
+        }
+    }
+
+    #[test]
+    fn get_service_connection_rejects_single_instance_channel() {
+        let (status, body) = resolve_service_connection_reply(
+            "single-instance",
+            &serde_json::json!({
+                "action": "getServiceConnection",
+                "protocol": "text-selection.actions",
+                "version": "1.0.0"
+            }),
+            |_, _| panic!("single-instance 通道不得返回业务服务连接"),
         );
+        assert_eq!(status, 403);
+        assert_eq!(body["error"]["code"], "FW_APP_SERVICE_UNAVAILABLE");
+        assert!(body.get("connection").is_none());
     }
 
     #[test]
-    fn extracts_empty_capability_query_from_missing_input() {
-        assert_eq!(extract_capability_search_query(None).unwrap(), "");
-        assert_eq!(
-            extract_capability_search_query(Some(&serde_json::Value::Null)).unwrap(),
-            ""
+    fn get_service_connection_rejects_missing_protocol_fields() {
+        for payload in [
+            serde_json::json!({ "action": "getServiceConnection" }),
+            serde_json::json!({ "action": "getServiceConnection", "protocol": "text-selection.actions" }),
+            serde_json::json!({ "action": "getServiceConnection", "protocol": " ", "version": "1.0.0" }),
+        ] {
+            let (status, body) = resolve_service_connection_reply(
+                FW_CONTROL_SERVER_ID,
+                &payload,
+                |_, _| panic!("缺少字段不应触发查询"),
+            );
+            assert_eq!(status, 502);
+            assert_eq!(body["error"]["code"], "FW_APP_CONNECTION_INFO_FAILED");
+        }
+    }
+
+    #[test]
+    fn control_dispatch_preserves_host_shortcuts_and_window_actions_and_retires_legacy_actions() {
+        // 鉴权与路由校验
+        let (status, _) = dispatch_control_request(
+            &control_req("POST", "/control", "wrong", r#"{"action":"show"}"#),
+            "expected",
+            EVERYTHING_APP_ID,
+            FW_CONTROL_SERVER_ID,
+            |_, _| None,
+            |_, _| Ok(()),
         );
-    }
+        assert_eq!(status, 401);
 
-    #[test]
-    fn rejects_unknown_capability_id() {
-        let err = validate_publish_capability_id(Some("unknown"))
-            .expect_err("unknown capability should fail");
-        assert!(err.contains("未知能力编号"));
-    }
-
-    #[test]
-    fn builds_accepted_text_for_empty_and_non_empty_query() {
-        assert_eq!(capability_accepted_text(""), "已打开 Everything 搜索");
-        assert_eq!(
-            capability_accepted_text("abc"),
-            "已在 Everything 中搜索 abc"
+        let (status, _) = dispatch_control_request(
+            &control_req("GET", "/control", "expected", "{}"),
+            "expected",
+            EVERYTHING_APP_ID,
+            FW_CONTROL_SERVER_ID,
+            |_, _| None,
+            |_, _| Ok(()),
         );
-    }
+        assert_eq!(status, 405);
 
-    #[test]
-    fn parses_publish_payload_with_search_query() {
-        let payload = parse_control_payload(br#"{"action":"publish","searchQuery":"abc"}"#)
-            .expect("publish payload should parse");
-
-        assert_eq!(payload.action.as_deref(), Some("publish"));
-        assert_eq!(
-            extract_search_query(&payload).unwrap().as_deref(),
-            Some("abc")
+        let (status, _) = dispatch_control_request(
+            &control_req("POST", "/unknown", "expected", "{}"),
+            "expected",
+            EVERYTHING_APP_ID,
+            FW_CONTROL_SERVER_ID,
+            |_, _| None,
+            |_, _| Ok(()),
         );
-    }
+        assert_eq!(status, 404);
 
-    #[test]
-    fn accepts_publish_payload_without_search_query() {
-        let payload = parse_control_payload(br#"{"action":"publish"}"#)
-            .expect("publish payload without query should parse");
+        let (status, _) = dispatch_control_request(
+            &control_req("POST", "/control", "expected", "not-json"),
+            "expected",
+            EVERYTHING_APP_ID,
+            FW_CONTROL_SERVER_ID,
+            |_, _| None,
+            |_, _| Ok(()),
+        );
+        assert_eq!(status, 400);
 
-        assert_eq!(payload.action.as_deref(), Some("publish"));
-        assert!(extract_search_query(&payload).unwrap().is_none());
-    }
+        // describeHostShortcuts 保留
+        let (status, body) = dispatch_control_request(
+            &control_req(
+                "POST",
+                "/control",
+                "expected",
+                r#"{"action":"describeHostShortcuts"}"#,
+            ),
+            "expected",
+            EVERYTHING_APP_ID,
+            FW_CONTROL_SERVER_ID,
+            |_, _| None,
+            |_, _| panic!("describeHostShortcuts 不应触发窗口动作"),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], true);
+        let shortcuts = body["hostShortcuts"]
+            .as_array()
+            .expect("hostShortcuts array");
+        assert_eq!(shortcuts.len(), 3);
 
-    #[test]
-    fn rejects_publish_payload_with_non_string_search_query() {
-        let payload = parse_control_payload(br#"{"action":"publish","searchQuery":123}"#)
-            .expect("payload should parse before query validation");
+        // 旧能力动作与旧 publish 控制动作彻底退役（均不得被受理）
+        for retired_payload in [
+            r#"{"action":"describeCapabilities"}"#,
+            r#"{"action":"invokeCapability","capabilityId":"publish-search","input":"abc"}"#,
+            r#"{"action":"queryCapabilityOptions","capabilityId":"publish-search"}"#,
+            r#"{"action":"publish","searchQuery":"abc"}"#,
+        ] {
+            let (status, body) = dispatch_control_request(
+                &control_req("POST", "/control", "expected", retired_payload),
+                "expected",
+                EVERYTHING_APP_ID,
+                FW_CONTROL_SERVER_ID,
+                |_, _| None,
+                |action, _| Err(format!("未知窗口指令: {action}")),
+            );
+            assert_eq!(status, 400, "旧动作 {retired_payload} 必须返回 400");
+            assert_eq!(body["ok"], false);
+        }
 
-        assert!(extract_search_query(&payload).is_err());
-    }
-
-    #[test]
-    fn rejects_invalid_control_payload() {
-        assert!(parse_control_payload(b"not-json").is_err());
+        // 常规窗口动作保留
+        let (status, body) = dispatch_control_request(
+            &control_req(
+                "POST",
+                "/control",
+                "expected",
+                r#"{"action":"show","command":"focus-query"}"#,
+            ),
+            "expected",
+            EVERYTHING_APP_ID,
+            FW_CONTROL_SERVER_ID,
+            |_, _| None,
+            |action, command| {
+                assert_eq!(action, "show");
+                assert_eq!(command, Some("focus-query"));
+                Ok(())
+            },
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["ok"], true);
     }
 }

@@ -46,11 +46,64 @@ pub(crate) struct FwArgs {
 }
 
 #[derive(Default)]
+pub(crate) struct CommandDeliveryState {
+    listener_ready: bool,
+    pending_search_query: Option<String>,
+}
+
+impl CommandDeliveryState {
+    pub(crate) fn enqueue_or_dispatch(&mut self, query: &str) -> Option<String> {
+        if self.listener_ready {
+            Some(query.to_string())
+        } else {
+            self.pending_search_query = Some(query.to_string());
+            None
+        }
+    }
+
+    pub(crate) fn mark_listener_ready(&mut self) -> Option<String> {
+        self.listener_ready = true;
+        self.pending_search_query.take()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WindowPresentOutcome {
+    pub(crate) window_shown: bool,
+    pub(crate) window_focused: bool,
+}
+
+pub(crate) fn evaluate_window_presentation(
+    show_result: Result<(), String>,
+    visible_result: Result<bool, String>,
+    focus_result: Result<(), String>,
+    focused_result: Result<bool, String>,
+) -> Result<WindowPresentOutcome, String> {
+    show_result.map_err(|e| format!("显示 Everything 主窗口失败: {e}"))?;
+    let is_visible =
+        visible_result.map_err(|e| format!("核验 Everything 主窗口可见性失败: {e}"))?;
+    if !is_visible {
+        return Err("Everything 主窗口未能显示".to_string());
+    }
+    let window_focused = focus_result.is_ok() && matches!(focused_result, Ok(true));
+    Ok(WindowPresentOutcome {
+        window_shown: true,
+        window_focused,
+    })
+}
+
+pub(crate) fn is_supported_control_action(action: &str) -> bool {
+    matches!(action, "show" | "hide" | "toggle" | "close")
+}
+
+#[derive(Default)]
 pub(crate) struct FwWindowState {
     last_window_bounds: Mutex<Option<WindowBounds>>,
     initial_action: Mutex<Option<String>>,
     initial_command: Mutex<Option<String>>,
     launch_info: Mutex<Option<FwLaunchInfo>>,
+    command_delivery: Mutex<CommandDeliveryState>,
+    show_epoch: AtomicU64,
     bounds_report_seq: AtomicU64,
     requested_shutdown: Mutex<bool>,
 }
@@ -240,8 +293,10 @@ pub(crate) fn apply_control_action(
     state: &FwWindowState,
     action: &str,
     command: Option<&str>,
-    search_query: Option<&str>,
 ) -> Result<(), String> {
+    if !is_supported_control_action(action) {
+        return Err(format!("未知窗口指令: {action}"));
+    }
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "主窗口不存在".to_string())?;
@@ -269,7 +324,6 @@ pub(crate) fn apply_control_action(
             request_shutdown(&window, state);
             Ok(())
         }
-        "publish" => publish_search(app, state, search_query.unwrap_or("")),
         _ => Err(format!("未知窗口指令: {action}")),
     }
 }
@@ -278,12 +332,31 @@ pub(crate) fn publish_search(
     app: &tauri::AppHandle,
     state: &FwWindowState,
     search_query: &str,
-) -> Result<(), String> {
+) -> Result<WindowPresentOutcome, String> {
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "主窗口不存在".to_string())?;
-    show_and_focus(&window, state);
-    emit_runtime_command(&window, Some("publish"), Some(search_query))
+    let present = present_window_for_action(&window, state)?;
+    let immediate = state
+        .command_delivery
+        .lock()
+        .map_err(|_| "窗口命令投递状态锁定失败".to_string())?
+        .enqueue_or_dispatch(search_query);
+    if let Some(query) = immediate {
+        emit_runtime_command(&window, Some("publish"), Some(&query))?;
+    }
+    Ok(present)
+}
+
+#[tauri::command]
+pub(crate) fn fw_command_listener_ready(
+    state: tauri::State<'_, Arc<FwWindowState>>,
+) -> Result<Option<String>, String> {
+    Ok(state
+        .command_delivery
+        .lock()
+        .map_err(|_| "窗口命令投递状态锁定失败".to_string())?
+        .mark_listener_ready())
 }
 
 pub(crate) fn report_available_commands(commands: serde_json::Value) {
@@ -351,10 +424,31 @@ pub(crate) fn hide_to_tray(window: &WebviewWindow, state: &FwWindowState) -> tau
 }
 
 pub(crate) fn show_and_focus(window: &WebviewWindow, state: &FwWindowState) {
+    let _ = present_window_for_action(window, state);
+}
+
+fn present_window_for_action(
+    window: &WebviewWindow,
+    state: &FwWindowState,
+) -> Result<WindowPresentOutcome, String> {
+    state.show_epoch.fetch_add(1, Ordering::AcqRel);
     restore_window_bounds(window, state);
     let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
+    let show_result = window.show().map_err(|e| e.to_string());
+    let visible_result = if show_result.is_ok() {
+        window.is_visible().map_err(|e| e.to_string())
+    } else {
+        Ok(false)
+    };
+    let (focus_result, focused_result) = if matches!(visible_result, Ok(true)) {
+        (
+            window.set_focus().map_err(|e| e.to_string()),
+            window.is_focused().map_err(|e| e.to_string()),
+        )
+    } else {
+        (Ok(()), Ok(false))
+    };
+    evaluate_window_presentation(show_result, visible_result, focus_result, focused_result)
 }
 
 pub(crate) fn request_shutdown(window: &WebviewWindow, state: &FwWindowState) {
@@ -410,10 +504,16 @@ fn build_runtime_payload(
     })
 }
 
+fn should_hide_for_blur_epoch(current_epoch: u64, scheduled_epoch: u64) -> bool {
+    current_epoch == scheduled_epoch
+}
+
 fn schedule_hide_if_unfocused(window: WebviewWindow, state: Arc<FwWindowState>) {
+    let scheduled_epoch = state.show_epoch.load(Ordering::Acquire);
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(FOCUS_HIDE_DELAY_MS)).await;
-        if !window.is_visible().unwrap_or(false)
+        if !should_hide_for_blur_epoch(state.show_epoch.load(Ordering::Acquire), scheduled_epoch)
+            || !window.is_visible().unwrap_or(false)
             || crate::native_dialog::has_native_dialog()
             || window.is_focused().unwrap_or(false)
         {
@@ -554,5 +654,109 @@ mod tests {
 
         assert_eq!(payload.command, "publish");
         assert_eq!(payload.search_query.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn command_delivery_queues_before_listener_ready_and_dispatches_after() {
+        let mut delivery = CommandDeliveryState::default();
+        assert_eq!(delivery.enqueue_or_dispatch("first"), None);
+        assert_eq!(delivery.enqueue_or_dispatch("second"), None);
+        assert_eq!(delivery.mark_listener_ready().as_deref(), Some("second"));
+        assert_eq!(delivery.mark_listener_ready(), None);
+        assert_eq!(
+            delivery.enqueue_or_dispatch("live-query").as_deref(),
+            Some("live-query")
+        );
+        assert_eq!(delivery.mark_listener_ready(), None);
+    }
+
+    #[test]
+    fn supported_control_actions_exclude_retired_publish_and_capability_actions() {
+        for allowed in ["show", "hide", "toggle", "close"] {
+            assert!(
+                is_supported_control_action(allowed),
+                "常规窗口指令 {allowed} 必须保留"
+            );
+        }
+        for retired in [
+            "publish",
+            "describeCapabilities",
+            "invokeCapability",
+            "queryCapabilityOptions",
+        ] {
+            assert!(
+                !is_supported_control_action(retired),
+                "旧控制动作 {retired} 必须拒绝"
+            );
+        }
+    }
+
+    #[test]
+    fn stale_blur_hide_is_cancelled_when_show_epoch_advances() {
+        assert!(should_hide_for_blur_epoch(3, 3));
+        assert!(!should_hide_for_blur_epoch(4, 3));
+    }
+
+    #[test]
+    fn window_presentation_evaluates_show_visibility_and_focus_truthfully() {
+        let shown_and_focused =
+            evaluate_window_presentation(Ok(()), Ok(true), Ok(()), Ok(true))
+                .expect("visible and focused should succeed");
+        assert_eq!(
+            shown_and_focused,
+            WindowPresentOutcome {
+                window_shown: true,
+                window_focused: true,
+            }
+        );
+
+        // 显示成功但聚焦调用失败或未获焦：windowShown=true, windowFocused=false
+        let focus_err = evaluate_window_presentation(
+            Ok(()),
+            Ok(true),
+            Err("focus denied".to_string()),
+            Ok(false),
+        )
+        .expect("visible window with failed focus should report windowFocused=false");
+        assert_eq!(
+            focus_err,
+            WindowPresentOutcome {
+                window_shown: true,
+                window_focused: false,
+            }
+        );
+
+        let unfocused = evaluate_window_presentation(Ok(()), Ok(true), Ok(()), Ok(false))
+            .expect("visible unfocused window should report windowFocused=false");
+        assert_eq!(
+            unfocused,
+            WindowPresentOutcome {
+                window_shown: true,
+                window_focused: false,
+            }
+        );
+
+        // 显示调用失败或窗口仍不可见：不得返回 windowShown=true，应显式返回错误
+        let show_err = evaluate_window_presentation(
+            Err("window closed".to_string()),
+            Ok(false),
+            Ok(()),
+            Ok(false),
+        )
+        .expect_err("show failure must fail instead of returning windowShown=true");
+        assert!(show_err.contains("window closed"));
+
+        let not_visible = evaluate_window_presentation(Ok(()), Ok(false), Ok(()), Ok(false))
+            .expect_err("invisible window must fail instead of returning windowShown=true");
+        assert!(not_visible.contains("未能"));
+
+        let vis_err = evaluate_window_presentation(
+            Ok(()),
+            Err("probe failed".to_string()),
+            Ok(()),
+            Ok(false),
+        )
+        .expect_err("visibility probe failure must not assume windowShown=true");
+        assert!(vis_err.contains("probe failed"));
     }
 }

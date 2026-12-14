@@ -11,6 +11,7 @@ mod native_dialog;
 mod shutdown;
 mod single_instance;
 mod standalone_tray;
+mod text_selection_service;
 
 use backend_sidecar::{start_backend, BackendEndpoint, BackendState};
 use control_server::{
@@ -18,12 +19,14 @@ use control_server::{
 };
 use data_dir::DataDirStatus;
 use fw_window::{
-    app_ready, apply_fw_args, fw_initial_command, fw_launch_info, install_window_policy,
-    parse_fw_args, report_available_commands, take_shutdown_requested, FwWindowState,
+    app_ready, apply_fw_args, fw_command_listener_ready, fw_initial_command, fw_launch_info,
+    install_window_policy, parse_fw_args, publish_search, report_available_commands,
+    take_shutdown_requested, FwWindowState,
 };
 use shutdown::ShutdownState;
 use std::sync::Arc;
 use tauri::{Manager, WindowEvent};
+use text_selection_service::{SearchExecutionOutcome, TextSelectionServiceState};
 
 #[tauri::command]
 async fn backend_endpoint(
@@ -107,9 +110,12 @@ fn main() {
     let backend_state_setup = backend_state.clone();
     let window_state = Arc::new(FwWindowState::default());
     let window_state_setup = window_state.clone();
+    let text_selection_state = Arc::new(TextSelectionServiceState::default());
+    let text_selection_setup = text_selection_state.clone();
     let shutdown_state = ShutdownState::new(
         backend_state.clone(),
         window_state.clone(),
+        text_selection_state.clone(),
         desktop_identifier.clone(),
     );
     let shutdown_state_setup = shutdown_state.clone();
@@ -118,12 +124,14 @@ fn main() {
     tauri::Builder::default()
         .manage(backend_state)
         .manage(window_state)
+        .manage(text_selection_state)
         .invoke_handler(tauri::generate_handler![
             backend_endpoint,
             data_dir_status,
             pick_search_folder,
             hide_to_tray,
             app_ready,
+            fw_command_listener_ready,
             fw_initial_command,
             fw_launch_info
         ])
@@ -160,6 +168,18 @@ fn main() {
 
             install_window_policy(&window, &fw_args, window_state_setup.clone());
             apply_fw_args(&window, &fw_args, &window_state_setup);
+            let app_for_service = app.handle().clone();
+            let window_state_for_service = window_state_setup.clone();
+            let backend_state_for_service = backend_state_setup.clone();
+            text_selection_setup.start(Arc::new(move |query| {
+                let index_configured = backend_state_for_service.query_index_configured()?;
+                let present = publish_search(&app_for_service, &window_state_for_service, query)?;
+                Ok(SearchExecutionOutcome {
+                    window_shown: present.window_shown,
+                    window_focused: present.window_focused,
+                    index_configured,
+                })
+            }))?;
             start_control_server(
                 app.handle().clone(),
                 window_state_setup.clone(),
