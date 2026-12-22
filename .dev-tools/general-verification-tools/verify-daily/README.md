@@ -8,7 +8,7 @@
 pnpm run test:daily
 ```
 
-也可以直接执行 `node .dev-tools/general-verification-tools/verify-daily/run.mjs`。直接用 Node 不触发包管理器补齐依赖。`eucli-run run everything verify-daily` 只会验证已注册的仓库；切换工作树前用 `eucli-run path everything` 核对。`verify-all` 仅调用 `atom-search-integration`，其余单测由原有流程负责。
+也可以直接执行 `node .dev-tools/general-verification-tools/verify-daily/run.mjs`。直接用 Node 不触发包管理器补齐依赖。`eucli-run run everything verify-daily` 只会验证已注册的仓库；切换工作树前用 `eucli-run path everything` 核对。`verify-all-local` 仅调用 `atom-search-integration`，其余单测由原有流程负责。
 
 ## 运行条件
 

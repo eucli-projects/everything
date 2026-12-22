@@ -91,7 +91,7 @@ jobs:
 
       - name: Real-instance verification (Windows)
         if: runner.os == 'Windows'
-        run: node scripts/run-eucli-actions.mjs verify-instances
+        run: node scripts/run-eucli-actions.mjs verify-instances-local
 
       - name: Upload Windows release package artifact
         uses: actions/upload-artifact@v7
