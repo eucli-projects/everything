@@ -69,12 +69,15 @@ test('--list 输出仓根 eucli-run.json 声明的全部核心动作', () => {
   for (const required of [
     'package',
     'atom-test-localinst',
+    'atom-test-ci-route',
     'atom-verify-isolation',
     'verify-static',
     'verify-unit',
     'verify-instances',
+    'verify-instances-local',
     'verify-fast',
     'verify-all',
+    'verify-all-local',
     'ci-status',
     'ci-watch',
   ]) {
