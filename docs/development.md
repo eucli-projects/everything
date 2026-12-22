@@ -52,12 +52,13 @@ pnpm run smoke:runtime:dev
 | --- | --- |
 | `node scripts/run-eucli-actions.mjs --list` | 查看全部可用动作名 |
 | `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/Go Lint/Clippy + 密钥扫描 + 版本一致性 + vendor 校验 |
-| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（脚本、前端、Go、Rust、工具自测） |
+| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（脚本、前端、Go、Rust、工具与 localinst 自测） |
 | `node scripts/run-eucli-actions.mjs package` | 正式编译并装配 Windows 商店基础成品包（zip） |
+| `node scripts/run-eucli-actions.mjs verify-instances` | Windows 自隔离实机验收：双实例自检、测试数据真机、界面快检与静默桌面实机 |
 | `node scripts/run-eucli-actions.mjs ci-status` | 查看近期云端 CI 运行列表（`gh run list --limit 5`） |
 | `node scripts/run-eucli-actions.mjs ci-watch` | 30 秒间隔监控云端 CI 并透传结果码（`gh run watch --interval 30 --exit-status`） |
 | `eucli-run run everything verify-fast` | 本地快速闭环：静态检查 + 属性单测 + 轻量界面验收 |
-| `eucli-run run everything verify-all` | 本地整仓全量验收：静态 + 全部单测 + 界面快检 + 搜索联调 + 测试数据真机 + 桌面静默实机 |
+| `eucli-run run everything verify-all` | 整仓全量验收：静态 + 全部单测 + 自隔离实机组合 + 搜索联调 |
 | `eucli-run run everything testdata-list` | 查看测试数据生成器预设与主题清单 |
 
 底层 `atom-*` 原子与上层 `verify-*` 自由叠层封装的真实契约以 `eucli-run.json` 为准；长期验证原子与测试数据生成器的完整用法见：
@@ -70,8 +71,8 @@ pnpm run smoke:runtime:dev
 
 仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions `windows-latest` 上运行薄外壳云端验证（直接调用 `node scripts/run-eucli-actions.mjs`）：
 
-- **云端自动执行**：`verify-static`（三语言静态检查、密钥扫描、版本校验、vendor 校验）→ `verify-unit`（全量单测与属性测试）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包，并上传 14 天构建产物 `everything-windows`）。
-- **暂留本地边界**：依赖 `eucli-inst` 租约与本地真实引擎/桌面的联调及实机验收（`verify-ui-fast`、`atom-search-integration`、`atom-inst-testdata`、`atom-desktop-silent`）暂维持本地执行，不强塞进云端 CI。
+- **云端自动执行**：`verify-static`（三语言静态检查、密钥扫描、版本校验、vendor 校验）→ `verify-unit`（全量单测与属性测试，含 `localinst` 与 `verify-isolation` 单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances`（Windows 自隔离实机组合：`verify-isolation` + `verify-testdata` + `verify-ui-light` + `verify-ui-property` + `verify-desktop-silent`）→ 上传 14 天构建产物 `everything-windows`。
+- **按需专项**：依赖原生便携 Everything 引擎小样本索引的 `atom-search-integration` / `pnpm run test:daily` 通过仓内 `localinst` 随时可本地独立运行。
 
 推荐日常协作流程：
 

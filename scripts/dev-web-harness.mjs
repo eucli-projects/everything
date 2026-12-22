@@ -1,13 +1,11 @@
 #!/usr/bin/env node
 // dev-web-harness：轻量快检档的开发服务器编排。
 //
-// 在 eucli-inst 托管的隔离租约内：
+// 纯 Node ESM、零第三方依赖；支持 CLI 参数与环境变量（优先级 CLI > Env）：
 //   1. 以隔离实例名拉起 everything-backend.exe，等待 stdout 的 ready 帧；
 //   2. 把侧车 endpoint 注入环境变量后拉起 Vite 开发服务器（127.0.0.1 + strictPort）；
 //   3. 任一子进程意外退出、或收到 SIGINT / SIGTERM 时，用 taskkill /T /F
 //      回收整棵进程树，绝不留宿主机残留进程。
-//
-// 纯 Node ESM，零第三方依赖；所有路径均来自环境变量或脚本相对位置。
 
 import { spawn, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -24,23 +22,67 @@ const BACKEND_READY_TIMEOUT_MS = 30_000
 class HarnessError extends Error {}
 
 function log(message) {
-  process.stdout.write(`[dev-web-harness] ${message}\n`)
+  process.stderr.write(`[dev-web-harness] ${message}\n`)
 }
 
 function errorText(error) {
   return String(error?.message || error || '未知错误')
 }
 
-function requiredEnv(name) {
-  const value = String(process.env[name] || '').trim()
-  if (!value) throw new HarnessError(`缺少必需环境变量 ${name}`)
+function parseCliArgs(argv) {
+  const out = {}
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i]
+    const readVal = (flag) => {
+      if (i + 1 >= argv.length) throw new HarnessError(`参数 ${flag} 缺少取值`)
+      i += 1
+      return argv[i]
+    }
+    if (token === '--web-port') out.webPort = readVal('--web-port')
+    else if (token.startsWith('--web-port=')) out.webPort = token.slice('--web-port='.length)
+    else if (token === '--data-dir') out.dataDir = readVal('--data-dir')
+    else if (token.startsWith('--data-dir=')) out.dataDir = token.slice('--data-dir='.length)
+    else if (token === '--temp-dir') out.tempDir = readVal('--temp-dir')
+    else if (token.startsWith('--temp-dir=')) out.tempDir = token.slice('--temp-dir='.length)
+    else if (token === '--backend-exe') out.backendExe = readVal('--backend-exe')
+    else if (token.startsWith('--backend-exe=')) out.backendExe = token.slice('--backend-exe='.length)
+    else if (token === '--instance') out.instance = readVal('--instance')
+    else if (token.startsWith('--instance=')) out.instance = token.slice('--instance='.length)
+    else if (token === '--backend-port') out.backendPort = readVal('--backend-port')
+    else if (token.startsWith('--backend-port=')) out.backendPort = token.slice('--backend-port='.length)
+    else if (token === '--vite-cache-dir') out.viteCacheDir = readVal('--vite-cache-dir')
+    else if (token.startsWith('--vite-cache-dir=')) out.viteCacheDir = token.slice('--vite-cache-dir='.length)
+    else if (token === '--web-root') out.webRoot = readVal('--web-root')
+    else if (token.startsWith('--web-root=')) out.webRoot = token.slice('--web-root='.length)
+    else if (token === '--services-file') out.servicesFile = readVal('--services-file')
+    else if (token.startsWith('--services-file=')) out.servicesFile = token.slice('--services-file='.length)
+    else throw new HarnessError(`未知参数：${token}`)
+  }
+  return out
+}
+
+function readRequired(cliVal, envName) {
+  const value = cliVal !== undefined ? String(cliVal).trim() : String(process.env[envName] || '').trim()
+  if (!value) throw new HarnessError(`缺少必需配置（CLI 或环境变量 ${envName}）`)
   return value
 }
 
-function parsePort(raw, name) {
+function readOptional(cliVal, envName, fallback = '') {
+  if (cliVal !== undefined && String(cliVal).trim() !== '') return String(cliVal).trim()
+  const fromEnv = String(process.env[envName] || '').trim()
+  return fromEnv || fallback
+}
+
+function readPort(cliVal, envName, { allowZero = false, optional = false } = {}) {
+  const raw = cliVal !== undefined ? String(cliVal).trim() : String(process.env[envName] || '').trim()
+  if (!raw) {
+    if (optional) return null
+    throw new HarnessError(`缺少必需端口配置（CLI 或环境变量 ${envName}）`)
+  }
   const port = Number(raw)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new HarnessError(`${name} 必须是 1..65535 的整数：${raw}`)
+  const valid = Number.isInteger(port) && ((port >= 1 && port <= 65535) || (allowZero && port === 0))
+  if (!valid) {
+    throw new HarnessError(`端口配置不合法（${envName}）：${raw}`)
   }
   return port
 }
@@ -93,7 +135,6 @@ function killProcessTree(child, label) {
   if (!child || child.exitCode !== null || !child.pid) return
   log(`回收 ${label} 进程树（pid=${child.pid}）`)
   if (process.platform === 'win32') {
-    // Windows 下以 taskkill /T 回收整棵子进程树，避免 Vite / WebView2 残留。
     const result = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
       windowsHide: true,
       stdio: 'ignore',
@@ -108,37 +149,26 @@ function killProcessTree(child, label) {
   }
 }
 
-// 日常回归不复用可能过期的打包文件，也不在工作树内生成二进制。
-function buildInLease(executable, tempDir) {
-  const leaseTemp = requiredEnv('EUCLI_INST_TEMP_DIR')
-  const output = path.join(leaseTemp, 'everything-backend.exe')
-  if (!path.isAbsolute(leaseTemp) || path.resolve(tempDir) !== path.resolve(leaseTemp) ||
-      path.resolve(executable) !== output || fs.existsSync(output)) {
-    throw new HarnessError('侧车输出必须是新租约中的空闲路径')
-  }
-  const build = spawnSync('go', ['-C', 'backend-go', 'build', '-o', output, '.'], {
-    cwd: REPO_ROOT, windowsHide: true, stdio: 'inherit', timeout: 90_000,
-  })
-  if (build.error || build.status !== 0) throw build.error || new HarnessError(`编译侧车失败：${build.status}`)
-}
-
 async function main() {
-  const webPort = parsePort(requiredEnv('EVERYTHING_HARNESS_WEB_PORT'), 'EVERYTHING_HARNESS_WEB_PORT')
-  const dataDir = requiredEnv('EVERYTHING_HARNESS_DATA_DIR')
-  const tempDir = requiredEnv('EVERYTHING_HARNESS_TEMP_DIR')
-  const backendExe = requiredEnv('EVERYTHING_HARNESS_BACKEND_EXE')
-  const instance = requiredEnv('EUCLI_INST_INSTANCE')
+  const cli = parseCliArgs(process.argv.slice(2))
+  const webPort = readPort(cli.webPort, 'EVERYTHING_HARNESS_WEB_PORT')
+  const dataDir = path.resolve(readRequired(cli.dataDir, 'EVERYTHING_HARNESS_DATA_DIR'))
+  const tempDir = path.resolve(readRequired(cli.tempDir, 'EVERYTHING_HARNESS_TEMP_DIR'))
+  const backendExe = path.resolve(readRequired(cli.backendExe, 'EVERYTHING_HARNESS_BACKEND_EXE'))
+  const instance = readRequired(cli.instance, 'EVERYTHING_HARNESS_INSTANCE')
+  const backendPort = readPort(cli.backendPort, 'EVERYTHING_HARNESS_BACKEND_PORT', {
+    allowZero: true,
+    optional: true,
+  })
+  const viteCacheDir = path.resolve(
+    readOptional(cli.viteCacheDir, 'EVERYTHING_VITE_CACHE', path.join(tempDir, 'vite-cache')),
+  )
+  const webRoot = path.resolve(readOptional(cli.webRoot, 'EVERYTHING_HARNESS_WEB_ROOT', REPO_ROOT))
+  const servicesFile = readOptional(cli.servicesFile, 'EVERYTHING_HARNESS_SERVICES_FILE', '')
 
   const packageDir = REPO_ROOT
   if (!fs.existsSync(path.join(packageDir, 'vendor', 'everything'))) {
     throw new HarnessError(`仓库根缺少 vendor/everything：${packageDir}`)
-  }
-  const daily = process.argv[2] === '--build-in-lease'
-  let webRoot = REPO_ROOT
-  if (daily) {
-    const { prepareWebRoot } = await import('../.dev-tools/general-verification-tools/verify-daily/workspace.mjs')
-    webRoot = prepareWebRoot(REPO_ROOT, tempDir, requiredEnv('EVERYTHING_DAILY_MODULES'))
-    buildInLease(backendExe, tempDir)
   }
   if (!fs.existsSync(backendExe)) throw new HarnessError(`everything-backend 不存在：${backendExe}`)
   const viteEntry = path.join(webRoot, 'node_modules', 'vite', 'bin', 'vite.js')
@@ -165,7 +195,23 @@ async function main() {
   process.on('SIGINT', () => shutdown('SIGINT', 0))
   process.on('SIGTERM', () => shutdown('SIGTERM', 0))
 
-  backend = spawn(backendExe, [], {
+  const backendArgs = [
+    '-data-dir',
+    dataDir,
+    '-package-dir',
+    packageDir,
+    '-token',
+    sessionToken,
+    '-channel',
+    'dev',
+    '-instance',
+    instance,
+  ]
+  if (backendPort !== null) {
+    backendArgs.push('-port', String(backendPort))
+  }
+
+  backend = spawn(backendExe, backendArgs, {
     cwd: REPO_ROOT,
     env: {
       ...process.env,
@@ -205,18 +251,18 @@ async function main() {
         EVERYTHING_DEV_BACKEND_URL: backendUrl,
         EVERYTHING_DEV_BACKEND_TOKEN: sessionToken,
         EVERYTHING_DEV_DATA_DIR: dataDir,
-        EVERYTHING_VITE_CACHE: path.join(tempDir, 'vite-cache'),
+        EVERYTHING_VITE_CACHE: viteCacheDir,
       },
       stdio: ['ignore', 'inherit', 'inherit'],
       windowsHide: true,
-    }
+    },
   )
   vite.once('exit', (code, signal) => {
     if (!shuttingDown) shutdown(`Vite 意外退出（code=${code}, signal=${signal}）`, 1)
   })
-  if (daily) {
+  if (servicesFile) {
     const services = { pids: [process.pid, backend.pid, vite.pid], port: Number(new URL(backendUrl).port) }
-    fs.writeFileSync(path.join(requiredEnv('EVERYTHING_DAILY_EVIDENCE'), 'services.json'), JSON.stringify(services), { flag: 'wx' })
+    fs.writeFileSync(path.resolve(servicesFile), JSON.stringify(services), { flag: 'wx' })
   }
   log(`Vite 开发服务器启动中：http://127.0.0.1:${webPort}/`)
 }

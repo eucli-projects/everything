@@ -1,26 +1,28 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { writeFileSync } from 'node:fs'
 import path from 'node:path'
+import {
+  attachPageTarget,
+  captureScreenshot,
+  collectDiagnostics,
+  evaluate,
+  launchHeadlessBrowser,
+  navigate,
+  resolveBrowserExecutable,
+  samePath,
+  setViewport,
+  waitForPageTarget,
+} from '../../common/localinst/index.mjs'
 import { verifySearchPage } from './scenarios.mjs'
 
-// Use a local Playwright or the SDK already supplied by the Windows CLI.
-// An explicit channel uses installed Edge, never a browser download.
-function browserEngine() {
-  const require = createRequire(import.meta.url)
-  if (require.resolve.paths('playwright').some(dir => existsSync(path.join(dir, 'playwright/package.json')))) {
-    return require('playwright').chromium
-  }
-  const shim = execFileSync('where.exe', ['playwright-cli.cmd'], { windowsHide: true, encoding: 'utf8' }).split(/\r?\n/)[0]
-  const pkg = path.join(path.dirname(shim), 'node_modules/@playwright/cli/package.json')
-  assert.ok(existsSync(pkg), '找不到现有 Playwright SDK，请检查项目依赖或 playwright-cli')
-  return createRequire(pkg)('playwright').chromium
-}
-
-const { EUCLI_INST_EVIDENCE_DIR: evidence, EUCLI_INST_PORT_WEB: port, EUCLI_INST_INSTANCE: instance,
-  EUCLI_INST_DATA_DIR: data } = process.env
-assert.ok(instance?.startsWith('everything-daily-') && path.isAbsolute(evidence) && path.isAbsolute(data))
+const {
+  EVERYTHING_DAILY_EVIDENCE_DIR: evidence,
+  EVERYTHING_DAILY_PORT_WEB: port,
+  EVERYTHING_DAILY_INSTANCE: instance,
+  EVERYTHING_DAILY_DATA_DIR: data,
+  EVERYTHING_DAILY_TEMP_DIR: temp,
+} = process.env
+assert.ok(instance?.startsWith('everything-daily-') && path.isAbsolute(evidence) && path.isAbsolute(data) && path.isAbsolute(temp))
 assert.ok(Number.isInteger(Number(port)) && Number(port) > 0 && Number(port) <= 65535)
 const url = `http://127.0.0.1:${port}/`
 const report = { ok: false, instance, checks: [], errors: [] }
@@ -34,36 +36,69 @@ async function verify() {
   assert.equal(response.status, 200)
   assert.match(response.headers.get('cache-control') || '', /no-store/)
   const bridge = await response.json()
-  assert.equal(path.resolve(bridge.dataDir), path.resolve(data), '开发桥接目录与租约不一致')
+  assert.ok(samePath(bridge.dataDir, data), '开发桥接目录与隔离会话不一致')
   assert.ok(/^ws:\/\/127\.0\.0\.1:\d+$/.test(bridge.url) && bridge.token, '仅允许本机专属侧车')
-  record('开发桥接绑定当前租约')
-  const browser = await browserEngine().launch({ headless: true, channel: 'msedge', timeout: 10000 })
+  record('开发桥接绑定当前隔离会话')
+
+  const browserPath = resolveBrowserExecutable()
+  assert.ok(browserPath, '未找到可用的 Chromium/Edge 可执行文件；可用 FAST_WINDOW_CDP_BROWSER 指定')
+
+  const browser = await launchHeadlessBrowser({
+    executablePath: browserPath,
+    profileDir: path.join(temp, 'daily-browser-profile'),
+  })
+  let connection = null
+  let diagnostics = null
   try {
-    const session = await browser.newBrowserCDPSession()
-    const { processInfo } = await session.send('SystemInfo.getProcessInfo')
-    report.browserPid = processInfo.find(p => p.type === 'browser')?.id
+    report.browserPid = browser.child.pid
     assert.ok(report.browserPid > 0, '无法确认测试浏览器进程')
-    await session.detach()
-    const page = await browser.newPage({ viewport: { width: 1120, height: 800 } })
-    page.setDefaultTimeout(5500)
-    const failure = kind => report.errors.push(kind)
-    page.on('pageerror', error => failure(`pageerror: ${error.name}`))
-    page.on('console', msg => { if (msg.type() === 'error') failure('console.error') })
-    page.on('crash', () => failure('browser crash'))
-    page.on('dialog', dialog => { failure('unexpected dialog'); void dialog.dismiss() })
+    const targets = await waitForPageTarget(browser.port, { timeoutMs: 20_000 })
+    connection = await attachPageTarget(targets[0])
+    diagnostics = collectDiagnostics(connection)
+    await connection.send('Network.enable')
+
+    const rpc = { searchObserved: false, stats: [] }
+    const offWs = connection.on('Network.webSocketFrameSent', (params) => {
+      const payload = params?.response?.payloadData
+      if (typeof payload !== 'string' || !payload.startsWith('{') || !payload.includes('everything.')) return
+      try {
+        const frame = JSON.parse(payload)
+        if (frame.type !== 'request') return
+        if (frame.method === 'everything.search') rpc.searchObserved = true
+        if (frame.method === 'everything.index.stats') rpc.stats.push(frame.params.excludedFolders)
+      } catch {
+        // Ignore non-JSON frames.
+      }
+    })
+
+    const offDialog = connection.on('Page.javascriptDialogOpening', () => {
+      report.errors.push('unexpected dialog')
+      void connection.send('Page.handleJavaScriptDialog', { accept: false }).catch(() => {})
+    })
+
     try {
-      await page.goto(url, { waitUntil: 'domcontentloaded' })
-      await verifySearchPage(page, record)
+      await setViewport(connection, 1120, 800)
+      await navigate(connection, url, { timeoutMs: 30_000 })
+      await verifySearchPage(connection, rpc, record)
+      for (const err of diagnostics.consoleErrors) report.errors.push(`console.error: ${err}`)
+      for (const err of diagnostics.pageErrors) report.errors.push(`pageerror: ${err.text}`)
       assert.deepEqual(report.errors, [], '页面产生未处理错误')
-      assert.equal(await page.getByRole('alert').count(), 0)
+      const alertCount = await evaluate(connection, `document.querySelectorAll('[role="alert"]').length`)
+      assert.equal(alertCount, 0)
     } catch (error) {
-      if (!page.isClosed()) {
-        await page.screenshot({ path: path.join(evidence, 'failure.png'), timeout: 2500 })
-          .catch(e => report.errors.push(`screenshot: ${e.name}`))
+      try {
+        await captureScreenshot(connection, path.join(evidence, 'failure.png'))
+      } catch (e) {
+        report.errors.push(`screenshot: ${e.name}`)
       }
       throw error
+    } finally {
+      offWs()
+      offDialog()
     }
   } finally {
+    diagnostics?.dispose()
+    connection?.close()
     await browser.close()
   }
 }
