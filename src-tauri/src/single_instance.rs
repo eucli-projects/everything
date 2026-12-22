@@ -1,7 +1,7 @@
 use std::env;
 use std::fs;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -147,6 +147,18 @@ fn state_is_stale(updated_at: u64) -> bool {
 }
 
 fn instance_state_path(desktop_identifier: &str) -> PathBuf {
+    instance_state_path_for(
+        desktop_identifier,
+        crate::launch_config::current().data_dir_override(),
+    )
+}
+
+/// 隔离实例（显式指定了 dataDir）把 single-instance.json 收口在实例根目录内，
+/// 绝不向宿主机 LOCALAPPDATA / APPDATA / XDG_RUNTIME_DIR 越界写入。
+fn instance_state_path_for(desktop_identifier: &str, data_dir_override: Option<&Path>) -> PathBuf {
+    if let Some(root) = data_dir_override {
+        return root.join(INSTANCE_STATE_FILE);
+    }
     instance_state_dir(desktop_identifier).join(INSTANCE_STATE_FILE)
 }
 
@@ -206,8 +218,12 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_valid_instance_state, InstanceState, SINGLE_INSTANCE_SERVER_ID};
+    use super::{
+        instance_state_path_for, is_valid_instance_state, InstanceState, INSTANCE_STATE_FILE,
+        SINGLE_INSTANCE_SERVER_ID,
+    };
     use crate::control_server::EVERYTHING_APP_ID;
+    use std::path::Path;
 
     fn valid_state() -> InstanceState {
         InstanceState {
@@ -248,5 +264,16 @@ mod tests {
             &state,
             "com.fastwindow.everything.dev"
         ));
+    }
+
+    #[test]
+    fn stores_single_instance_state_inside_overridden_data_dir() {
+        let custom_root = if cfg!(windows) {
+            Path::new(r"C:\isolated\everything-alpha")
+        } else {
+            Path::new("/isolated/everything-alpha")
+        };
+        let path = instance_state_path_for("com.fastwindow.everything.alpha", Some(custom_root));
+        assert_eq!(path, custom_root.join(INSTANCE_STATE_FILE));
     }
 }

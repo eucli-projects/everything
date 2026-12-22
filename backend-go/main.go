@@ -29,12 +29,18 @@ func main() {
 
 func run() error {
 	sanitizeProcessWebViewEnv()
-	token := strings.TrimSpace(os.Getenv("FW_APP_SESSION_TOKEN"))
-	if token == "" {
-		return errors.New("everything backend missing FW_APP_SESSION_TOKEN")
+	cfg, err := parseRuntimeConfig(os.Args[1:], os.LookupEnv)
+	if err != nil {
+		return err
 	}
 
-	svc, err := newService()
+	dirLock, err := acquireDataDirLock(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dirLock.Close() }()
+
+	svc, err := newServiceFromConfig(cfg)
 	if err != nil {
 		return err
 	}
@@ -46,13 +52,14 @@ func run() error {
 		log.Printf("外部访问服务未启动：%v", err)
 	}
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	bindAddr := fmt.Sprintf("127.0.0.1:%d", cfg.Port)
+	listener, err := net.Listen("tcp", bindAddr)
 	if err != nil {
-		return fmt.Errorf("failed to bind local websocket: %w", err)
+		return fmt.Errorf("failed to bind local websocket %s: %w", bindAddr, err)
 	}
 
 	server := &http.Server{
-		Handler: newBackendHTTPHandler(svc, token),
+		Handler: newBackendHTTPHandler(svc, cfg.Token),
 	}
 
 	var shutdownOnce sync.Once

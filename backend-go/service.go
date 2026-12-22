@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,32 +43,15 @@ type metaDoc struct {
 	UpdatedAt     string `json:"updatedAt"`
 }
 
-func newService() (*service, error) {
-	dataDir := strings.TrimSpace(os.Getenv("FW_APP_DATA_DIR"))
-	if dataDir == "" {
-		return nil, errors.New("everything backend missing FW_APP_DATA_DIR")
-	}
-	dataAbs, err := filepath.Abs(dataDir)
-	if err != nil {
-		return nil, fmt.Errorf("resolve data dir failed: %w", err)
-	}
-
-	packageDir := strings.TrimSpace(os.Getenv("FW_APP_PACKAGE_DIR"))
-	if packageDir == "" {
-		return nil, errors.New("everything backend missing FW_APP_PACKAGE_DIR")
-	}
-	packageAbs, err := filepath.Abs(packageDir)
-	if err != nil {
-		return nil, fmt.Errorf("resolve package dir failed: %w", err)
-	}
-	identity, err := identityFromEnvironment()
+func newServiceFromConfig(cfg runtimeConfig) (*service, error) {
+	identity, err := identityForChannelWithInstance(cfg.Channel, cfg.Instance)
 	if err != nil {
 		return nil, err
 	}
 
 	svc := &service{
-		dataDir:    dataAbs,
-		packageDir: packageAbs,
+		dataDir:    cfg.DataDir,
+		packageDir: cfg.PackageDir,
 		identity:   identity,
 		serviceOps: windowsGlobalServiceOps{},
 		shutdownCh: make(chan struct{}),

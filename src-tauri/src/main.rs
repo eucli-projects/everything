@@ -136,7 +136,7 @@ fn main() {
             fw_launch_info
         ])
         .setup(move |app| {
-            fw_window::create_main_window(app.handle(), Some(&webview_data_dir))?;
+            fw_window::create_main_window(app.handle(), Some(&webview_data_dir), launch.cdp_port())?;
             let window = app
                 .get_webview_window("main")
                 .expect("main window not found");

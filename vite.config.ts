@@ -36,7 +36,7 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     // 端口取自启动配置（launch/launch.local.json 的 devServerPort），缺省 1437；
-    // 隔离验收时由 eucli-inst 以 --port 覆盖。
+    // 隔离验收时由调用方以 --port 覆盖。
     port: devServerPort(),
     strictPort: true,
     watch: {

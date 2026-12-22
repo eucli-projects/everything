@@ -174,6 +174,9 @@ fn spawn_backend_child(
     if let Some(instance) = identity.instance.as_deref() {
         cmd.env("FW_EVERYTHING_INSTANCE", instance);
     }
+    if let Some(port) = launch_config::current().backend_port() {
+        cmd.arg("-port").arg(port.to_string());
+    }
     cmd.env("FW_APP_WATCH_STDIN_EOF", "1");
     cmd.stdin(std::process::Stdio::piped());
     cmd.stdout(std::process::Stdio::piped());
