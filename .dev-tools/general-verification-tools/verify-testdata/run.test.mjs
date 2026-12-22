@@ -77,7 +77,7 @@ test('assertHealthPayload 校验渠道、隔离实例名、服务名与 dataDir'
       { channel: 'dev', dataDir: DATA_DIR, setup: { instanceName: INSTANCE_NAME, serviceName: SERVICE_NAME } },
       expectedIdentity({ dataDir: path.join(os.tmpdir(), 'another-dir') }),
     ),
-    /dataDir 与租约目录不一致/u,
+    /dataDir 与隔离目录不一致/u,
   )
   assert.throws(() => assertHealthPayload(null, expected), /不是对象/u)
 })

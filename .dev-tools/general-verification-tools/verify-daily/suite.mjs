@@ -1,19 +1,22 @@
+import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import assert from 'node:assert/strict'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
-const { EUCLI_INST_TEMP_DIR: temp, EUCLI_INST_EVIDENCE_DIR: evidence,
-  EUCLI_INST_INSTANCE: instance, EUCLI_INST_LEASE_ID: leaseId } = process.env
-assert.ok(instance?.startsWith('everything-daily-') && leaseId && path.isAbsolute(temp) && path.isAbsolute(evidence))
+const {
+  EVERYTHING_DAILY_TEMP_DIR: temp,
+  EVERYTHING_DAILY_EVIDENCE_DIR: evidence,
+  EVERYTHING_DAILY_INSTANCE: instance,
+  EVERYTHING_DAILY_SESSION_ID: sessionId,
+} = process.env
+assert.ok(instance?.startsWith('everything-daily-') && sessionId && path.isAbsolute(temp) && path.isAbsolute(evidence))
 const env = { ...process.env, TEMP: temp, TMP: temp, GOTMPDIR: temp, NO_COLOR: '1' }
 const webRoot = path.join(temp, 'ui')
 const integrationOnly = process.argv[2] === '--integration-only'
-const report = { ok: false, leaseId, instance, integrationOnly, stages: [] }
-console.log(`DAILY_LEASE ${JSON.stringify({ leaseId, instance, evidence, ports: { web: Number(process.env.EUCLI_INST_PORT_WEB) } })}`)
+const report = { ok: false, sessionId, instance, integrationOnly, stages: [] }
 
 async function check(label, exe, args, cwd = repo) {
   const start = performance.now()

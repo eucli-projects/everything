@@ -117,6 +117,7 @@ struct WindowBounds {
 pub(crate) fn create_main_window(
     app: &tauri::AppHandle,
     data_directory: Option<&Path>,
+    cdp_port: Option<u16>,
 ) -> Result<WebviewWindow, String> {
     let config = app
         .config()
@@ -130,6 +131,12 @@ pub(crate) fn create_main_window(
     if let Some(dir) = data_directory {
         builder = builder.data_directory(dir.to_path_buf());
     }
+    #[cfg(windows)]
+    if let Some(port) = cdp_port {
+        builder = builder.additional_browser_args(&format!("--remote-debugging-port={port}"));
+    }
+    #[cfg(not(windows))]
+    let _ = cdp_port;
     builder
         .build()
         .map_err(|e| format!("创建主窗口失败: {e}"))

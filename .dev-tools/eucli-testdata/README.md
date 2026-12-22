@@ -209,4 +209,4 @@ node .dev-tools/eucli-testdata/cli.mjs list --json
 node .dev-tools/general-verification-tools/verify-testdata/run.mjs
 ```
 
-单测覆盖受保护路径守卫、完整生命周期、确定性、非生成器目录拒绝、版本不匹配拒绝、`standaloneRaw` 约束、3 套封装与 5 颗主题清单及叠加去重、各主题产物合法性与 CLI 退出码；`verify-testdata` 覆盖真实 `eucli-inst` 租约、真实本地侧车 IPC、冻结样本反证与 `clean` 安全回收。
+单测覆盖受保护路径守卫、完整生命周期、确定性、非生成器目录拒绝、版本不匹配拒绝、`standaloneRaw` 约束、3 套封装与 5 颗主题清单及叠加去重、各主题产物合法性与 CLI 退出码；`verify-testdata` 覆盖仓内 `localinst` 自隔离会话、真实本地侧车 IPC、冻结样本反证与 `clean` 安全回收。

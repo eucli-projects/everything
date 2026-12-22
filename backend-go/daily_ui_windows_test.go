@@ -14,16 +14,17 @@ import (
 	"time"
 )
 
-// Only eucli-inst owns this profile. The already running production sidecar
-// reads setup on demand. No test switch is exposed through the product RPC.
+// Only the self-isolated verify-daily runner owns this profile. The already
+// running production sidecar reads setup on demand. No test switch is exposed
+// through the product RPC.
 func dailyService(t *testing.T) *service {
 	t.Helper()
-	id, lease := os.Getenv("EUCLI_INST_INSTANCE"), os.Getenv("EUCLI_INST_LEASE_ID")
-	data, tmp := os.Getenv("EUCLI_INST_DATA_DIR"), os.Getenv("EUCLI_INST_TEMP_DIR")
-	if !strings.HasPrefix(id, "everything-daily-") || id != sanitizeIdentityInstance(id) || lease == "" ||
+	id, sessionID := os.Getenv("EVERYTHING_DAILY_INSTANCE"), os.Getenv("EVERYTHING_DAILY_SESSION_ID")
+	data, tmp := os.Getenv("EVERYTHING_DAILY_DATA_DIR"), os.Getenv("EVERYTHING_DAILY_TEMP_DIR")
+	if !strings.HasPrefix(id, "everything-daily-") || id != sanitizeIdentityInstance(id) || sessionID == "" ||
 		!filepath.IsAbs(data) || !strings.EqualFold(filepath.Clean(os.TempDir()), filepath.Clean(tmp)) ||
-		filepath.Base(filepath.Dir(data)) != lease || filepath.Base(data) != "data" || filepath.Join(filepath.Dir(data), "temp") != filepath.Clean(tmp) {
-		t.Fatal("daily UI requires a fresh managed Everything test lease")
+		filepath.Base(filepath.Dir(data)) != sessionID || filepath.Base(data) != "data" || filepath.Join(filepath.Dir(data), "temp") != filepath.Clean(tmp) {
+		t.Fatal("daily UI requires a fresh isolated Everything test session")
 	}
 	svc := testService(t)
 	var err error
@@ -78,7 +79,7 @@ func TestDailySearchUI(t *testing.T) {
 	if err := svc.recordAppliedIndexLocked(state); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(os.Getenv("EUCLI_INST_EVIDENCE_DIR"), "fixture.pid"), []byte(fmt.Sprint(app.cmd.Process.Pid)), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(os.Getenv("EVERYTHING_DAILY_EVIDENCE_DIR"), "fixture.pid"), []byte(fmt.Sprint(app.cmd.Process.Pid)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)

@@ -89,6 +89,10 @@ jobs:
       - name: Build & package Windows release artifact
         run: node scripts/run-eucli-actions.mjs package
 
+      - name: Real-instance verification (Windows)
+        if: runner.os == 'Windows'
+        run: node scripts/run-eucli-actions.mjs verify-instances
+
       - name: Upload Windows release package artifact
         uses: actions/upload-artifact@v7
         with:

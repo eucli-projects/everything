@@ -5,7 +5,7 @@ import path from 'node:path'
 // The project and its linked worktrees use the same native backend, but a
 // worktree may have no node_modules. Only the UI inputs come from this tree.
 export function prepareWebRoot(repo, temp, modules) {
-  assert.ok(path.isAbsolute(temp) && path.resolve(temp) === path.resolve(process.env.EUCLI_INST_TEMP_DIR))
+  assert.ok(path.isAbsolute(temp))
   assert.ok(path.isAbsolute(modules) && path.basename(modules) === 'node_modules')
   const web = path.join(temp, 'ui')
   mkdirSync(web)
