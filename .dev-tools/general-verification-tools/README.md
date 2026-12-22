@@ -56,4 +56,4 @@ eucli-run run everything verify-static
 
 封装由纯 Node ESM 零依赖脚本 `scripts/run-eucli-actions.mjs` 驱动：按动作名读取 `eucli-run.json` 串行执行，失败立即透传退出码，并以环境变量调用栈防止循环引用与超深嵌套。GitHub Actions Windows 云端 CI（`.github/workflows/ci.yml`）复用同一执行器运行 `verify-static`、`verify-unit` 与 `package`；依赖 `eucli-inst` 租约与本地真实引擎/桌面的动作（`verify-ui-fast`、`atom-search-integration`、`atom-inst-testdata`、`atom-desktop-silent`）暂留本地执行。
 
-<!-- edm-dep: eucli-run.json @ 5d33213c5bea -->
+<!-- edm-dep: eucli-run.json @ dbf12fb5c1a2 -->
