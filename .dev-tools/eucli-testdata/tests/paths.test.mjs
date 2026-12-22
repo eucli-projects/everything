@@ -127,7 +127,7 @@ test('已存在父目录的符号链接被解析为真实路径', (t) => {
   }
 
   const resolved = resolveSafeOutDir(path.join(linkDir, 'nested'), REPO_ROOT)
-  assert.equal(resolved, path.join(fs.realpathSync(realDir), 'nested'))
+  assert.equal(resolved, path.join(fs.realpathSync.native(realDir), 'nested'))
 })
 
 test('已存在的普通文件不能被当作输出目录', (t) => {
