@@ -58,6 +58,18 @@ jobs:
       - name: Download Go modules
         run: go -C backend-go mod download
 
+      - name: Check app version consistency
+        run: pnpm run apps:version:check
+
+      - name: Run build and unit tests
+        run: pnpm run test
+
+      - name: Run Go backend tests
+        run: go -C backend-go test -count=1 ./...
+
+      - name: Run Rust unit tests
+        run: node .dev-tools/general-verification-tools/verify-static-lint/run.mjs --rust-test
+
       - name: Build and package Windows app
         shell: bash
         run: |
