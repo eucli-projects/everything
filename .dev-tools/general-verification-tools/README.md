@@ -2,7 +2,7 @@
 
 # general-verification-tools：长期验证原子
 
-本目录存放 `everything` 的长期验证工具，一个工具一个子目录。全部工具通过仓内 `.dev-tools/common/localinst` 自隔离会话与零依赖原生 CDP 独立运行（无需任何外部租约服务或第三方浏览器测试 CLI），并由仓根 `eucli-run.json` 的薄封装按动作名自由叠层。
+本目录存放 `everything` 的长期验证工具，一个工具一个子目录。全部工具通过仓内 [`.dev-tools/common/localinst`](../common/README.md) 自隔离会话与零依赖原生 CDP 独立运行（无需任何外部租约服务或第三方浏览器测试 CLI），并由仓根 `eucli-run.json` 的薄封装按动作名自由叠层。
 
 ## 原子清单
 
@@ -26,7 +26,7 @@
 | 封装 | 串行动作 | 用途 |
 | --- | --- | --- |
 | `verify-static` | `atom-static-lint` → `atom-secret-scan` → `atom-version-check` → `atom-vendor-check` | 三语言静态检查、密钥扫描、版本一致性与 vendor 校验 |
-| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-go` → `atom-test-rust` → `atom-test-property` → `atom-test-secret-scan` → `atom-test-testdata` → `atom-test-localinst` → `atom-test-ci-route` | 构建脚本单测、界面单测、Go 单测、Rust 单测、属性测试、密钥扫描单测、测试数据单测、自隔离基建单测与云端 CI 路由自测 |
+| `verify-unit` | `atom-test-build` → `atom-test-unit` → `atom-test-go` → `atom-test-rust` → `atom-test-property` → `atom-test-secret-scan` → `atom-test-testdata` → `atom-test-localinst` → `atom-test-ci-route` → `atom-test-dev-preview` | 构建脚本单测、界面单测、Go 单测、Rust 单测、属性测试、密钥扫描单测、测试数据单测、自隔离基建单测、云端 CI 路由与 `dev-preview` 离线自测 |
 | `verify-ui-fast` | `atom-ui-light` → `atom-ui-property` | 轻量界面验收与界面级随机属性探索 |
 | `verify-instances` | `ci-route`（默认路由至云端 CI） | 默认接管/触发云端 CI 执行 Windows 自隔离实机验收 |
 | `verify-instances-local` | `atom-verify-isolation` → `atom-inst-testdata` → `verify-ui-fast` → `atom-desktop-silent` | 本机兜底与 Windows 云端 CI 实际执行的真实多实例隔离、测试数据真机、界面快检与静默桌面实机组合 |
