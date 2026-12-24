@@ -1,0 +1,136 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '仅构建与离线校验预演（不上传 Release、不写远端索引）'
+        type: boolean
+        required: false
+        default: false
+      force:
+        description: '覆写同版本 Release 资产与索引快照'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build & Package Windows App
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '^1.22.0'
+          cache-dependency-path: '**/go.sum'
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download Go modules
+        run: go -C backend-go mod download
+
+      - name: Check app version consistency
+        run: pnpm run apps:version:check
+
+      - name: Run build and unit tests
+        run: pnpm run test
+
+      - name: Run Go backend tests
+        run: go -C backend-go test -count=1 ./...
+
+      - name: Run Rust unit tests
+        run: node .dev-tools/general-verification-tools/verify-static-lint/run.mjs --rust-test
+
+      - name: Build and package Windows app
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm run --silent build:app:package > package-result.json
+          cat package-result.json
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import path from "node:path";
+
+            const resultFile = "package-result.json";
+            try {
+              const raw = fs.readFileSync(resultFile, "utf8").trim();
+              const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+              const payload = lines.at(-1);
+              if (!payload) {
+                throw new Error("build:app:package produced empty stdout");
+              }
+              const parsed = JSON.parse(payload);
+              const zipPath = typeof parsed.zipPath === "string" ? parsed.zipPath.trim() : "";
+              if (!zipPath) {
+                throw new Error(`build:app:package output missing zipPath: ${payload}`);
+              }
+              if (!zipPath.toLowerCase().endsWith(".zip")) {
+                throw new Error(`Expected .zip artifact, got: ${zipPath}`);
+              }
+              if (!fs.existsSync(zipPath)) {
+                throw new Error(`Packaged ZIP does not exist: ${zipPath}`);
+              }
+              const stat = fs.statSync(zipPath);
+              if (!stat.isFile() || stat.size === 0) {
+                throw new Error(`Packaged ZIP is empty or not a file: ${zipPath}`);
+              }
+
+              const outDir = path.resolve("release-raw-artifact");
+              fs.rmSync(outDir, { recursive: true, force: true });
+              fs.mkdirSync(outDir, { recursive: true });
+              const dest = path.join(outDir, path.basename(zipPath));
+              fs.copyFileSync(zipPath, dest);
+              console.log(`Staged raw app artifact: ${dest} (${stat.size} bytes)`);
+            } finally {
+              fs.rmSync(resultFile, { force: true });
+            }
+          '
+
+      - name: Upload raw Windows app artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: fw-app-raw
+          path: release-raw-artifact
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Publish FastWindow App Release
+    needs: [build]
+    permissions:
+      contents: write
+    uses: noelle-silva/release-workflows/.github/workflows/release-fw-app.yml@main
+    with:
+      dry_run: ${{ inputs.dry_run }}
+      force: ${{ inputs.force }}
+    secrets:
+      INDEX_REPO_TOKEN: ${{ secrets.INDEX_REPO_TOKEN }}
