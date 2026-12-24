@@ -40,6 +40,7 @@
 | [verify-daily](.dev-tools/general-verification-tools/verify-daily/README.md) | 日常静默验收与真实搜索联调 | `pnpm run test:daily` 与 `atom-search-integration`（小样本便携引擎 + 侧车 + 无头浏览器） |
 | [verify-static-lint](.dev-tools/general-verification-tools/verify-static-lint/README.md) | 三语言统一静态检查 | `tsc` / ESLint、Go `golangci-lint`、Rust `clippy` 与 `--rust-test` |
 | [verify-secret-scan](.dev-tools/general-verification-tools/verify-secret-scan/README.md) | 静态密钥扫描 | 工作区、暂存区与全量历史 `gitleaks` 扫描 |
+| [verify-doc-check](.dev-tools/general-verification-tools/verify-doc-check/README.md) | 静态文档体检 | 死链、野文档、根目录一跳直达硬门禁与锚点 `edm` 体检 |
 | [verify-isolation](.dev-tools/general-verification-tools/verify-isolation/README.md) | 完整自隔离自检器（真机） | 同机双实例并发、目录锁冲突、端口冲突、参数优先级与哨兵零越界 |
 | [verify-testdata](.dev-tools/general-verification-tools/verify-testdata/README.md) | 测试数据真机端到端验收（真机） | 真实 Go 侧车 IPC 核验访问密钥/服务名、冻结异常样本反证与安全回收 |
 | [verify-ui-light](.dev-tools/general-verification-tools/verify-ui-light/README.md) | 轻量快检档界面自动化验收（真机） | 隔离 Go 侧车 + Vite + 无头浏览器原生 CDP 校验控制面持久化与主界面就绪 |
