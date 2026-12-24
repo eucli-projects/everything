@@ -51,8 +51,8 @@ pnpm run smoke:runtime:dev
 | 命令 | 用途 |
 | --- | --- |
 | `node scripts/run-eucli-actions.mjs --list` | 查看全部可用动作名 |
-| `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/Go Lint/Clippy + 密钥扫描 + 版本一致性 + vendor 校验 |
-| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（脚本、前端、Go、Rust、工具、`localinst`、`ci-route` 与 `dev-preview` 自测） |
+| `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/Go Lint/Clippy + 密钥扫描 + 文档一跳门禁 + 版本一致性 + vendor 校验 |
+| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（脚本、前端、Go、Rust、密钥扫描、文档体检、测试数据、`localinst`、`ci-route` 与 `dev-preview` 自测） |
 | `node scripts/run-eucli-actions.mjs dev-preview` | 一键拉起零污染本地隔离桌面预览实例（详情见 [.dev-tools/dev-preview/README.md](../.dev-tools/dev-preview/README.md)） |
 | `node scripts/run-eucli-actions.mjs package` | 正式编译并装配 Windows 商店基础成品包（zip） |
 | `node scripts/run-eucli-actions.mjs verify-instances` | 默认路由到云端 CI 执行 Windows 自隔离实机验收（未提交/未推送时拦截并提示） |
@@ -77,7 +77,7 @@ pnpm run smoke:runtime:dev
 
 仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions `windows-latest` 上运行薄外壳云端验证（直接调用 `node scripts/run-eucli-actions.mjs`）：
 
-- **云端自动执行**：`verify-static`（三语言静态检查、密钥扫描、版本校验、vendor 校验）→ `verify-unit`（全量单测与属性测试，含 `localinst`、`verify-isolation` 与 `ci-route` 单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances-local`（`runner.os == 'Windows'`，执行 Windows 自隔离实机组合：`verify-isolation` + `verify-testdata` + `verify-ui-light` + `verify-ui-property` + `verify-desktop-silent`，避免触发 `ci-route` 防递归守卫）→ 上传 14 天构建产物 `everything-windows`。
+- **云端自动执行**：`verify-static`（三语言静态检查、密钥扫描、文档一跳门禁、版本校验、vendor 校验）→ `verify-unit`（全量单测与属性测试，含 `atom-test-doc-check`、`localinst`、`verify-isolation` 与 `ci-route` 单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances-local`（`runner.os == 'Windows'`，执行 Windows 自隔离实机组合：`verify-isolation` + `verify-testdata` + `verify-ui-light` + `verify-ui-property` + `verify-desktop-silent`，避免触发 `ci-route` 防递归守卫）→ 上传 14 天构建产物 `everything-windows`。同时由独立轻量工作流 [`.github/workflows/doc-check.yml`](../.github/workflows/doc-check.yml) 调用 `eucli-doc-manager` 共享可复用工作流在十余秒内完成严格文档体检（纯 `**/*.md` 文档变更自动跳过重型 `ci.yml`）。
 - **按需专项**：依赖原生便携 Everything 引擎小样本索引的 `atom-search-integration` / `pnpm run test:daily` 通过仓内 `localinst` 随时可本地独立运行。
 
 推荐日常协作流程：
@@ -100,4 +100,4 @@ gh pr create --base main --head feat/your-feature
 
 <!-- edm-dep: package.json @ 03303bcfe01f -->
 <!-- edm-dep: fw-app.json @ 92634ecd6e99 -->
-<!-- edm-dep: eucli-run.json @ 9a92f80329c8 -->
+<!-- edm-dep: eucli-run.json @ 5d5be2b89f21 -->
