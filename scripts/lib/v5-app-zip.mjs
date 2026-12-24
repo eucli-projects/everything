@@ -1,4 +1,4 @@
-// 确定性 ZIP 打包：仅依赖 Node 内置模块，保持与旧协议工具完全一致的产出字节语义。
+// 确定性 ZIP 打包：仅依赖 Node 内置模块，保持商店包确定性 ZIP 语义的产出字节一致。
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { deflateRawSync } from 'node:zlib'
