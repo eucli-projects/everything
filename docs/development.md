@@ -52,7 +52,8 @@ pnpm run smoke:runtime:dev
 | --- | --- |
 | `node scripts/run-eucli-actions.mjs --list` | 查看全部可用动作名 |
 | `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/Go Lint/Clippy + 密钥扫描 + 版本一致性 + vendor 校验 |
-| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（脚本、前端、Go、Rust、工具、`localinst` 与 `ci-route` 自测） |
+| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（脚本、前端、Go、Rust、工具、`localinst`、`ci-route` 与 `dev-preview` 自测） |
+| `node scripts/run-eucli-actions.mjs dev-preview` | 一键拉起零污染本地隔离桌面预览实例（详情见 [.dev-tools/dev-preview/README.md](../.dev-tools/dev-preview/README.md)） |
 | `node scripts/run-eucli-actions.mjs package` | 正式编译并装配 Windows 商店基础成品包（zip） |
 | `node scripts/run-eucli-actions.mjs verify-instances` | 默认路由到云端 CI 执行 Windows 自隔离实机验收（未提交/未推送时拦截并提示） |
 | `node scripts/run-eucli-actions.mjs verify-instances-local` | 本机兜底：Windows 自隔离实机验收（双实例自检、测试数据真机、界面快检与静默桌面实机） |
@@ -66,6 +67,8 @@ pnpm run smoke:runtime:dev
 底层 `atom-*` 原子与上层 `verify-*` 自由叠层封装的真实契约以 `eucli-run.json` 为准；长期验证原子与测试数据生成器的完整用法见：
 
 - [开发工具入口](../.dev-tools/README.md)
+- [本地隔离预览启动器](../.dev-tools/dev-preview/README.md)
+- [自隔离与原生 CDP 共享底座](../.dev-tools/common/README.md)
 - [默认云端 CI 路由器](../.dev-tools/ci-route/README.md)
 - [长期验证原子](../.dev-tools/general-verification-tools/README.md)
 - [测试数据生成器](../.dev-tools/eucli-testdata/README.md)
