@@ -55,6 +55,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: rust-tauri
 
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@v9
