@@ -112,6 +112,7 @@ export default tseslint.config(
       '.tmp/**',
       'scripts/**',
       'vendor/**',
+      '.dev-tools/**',
     ],
   },
   {
@@ -121,13 +122,19 @@ export default tseslint.config(
   ...tseslint.configs.recommended.map((config) => ({ ...config, files: SOURCE_FILES })),
   {
     files: SOURCE_FILES,
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
     linterOptions: {
       // 存量测试文件里的禁用注释针对的是本配置未启用的规则，
       // 不开 reportUnusedDisableDirectives 以免产生与治理无关的噪声。
       reportUnusedDisableDirectives: 'off',
     },
     rules: {
-      // 历史代码收敛优先于风格统一：先把真缺陷与三条治理规则变成 error。
+      // 严格类型与质量基线（对齐 LINT-10）：禁静默空 catch、禁悬空 Promise、硬拦截三条治理规则。
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-unused-vars': [
         'error',
@@ -137,9 +144,9 @@ export default tseslint.config(
           caughtErrorsIgnorePattern: '^_',
         },
       ],
-      // 尽力而为的吞错点（可选清理、连接关闭等）不强制补注释；
-      // no-empty 继续拦截非 catch 的空块。
-      'no-empty': ['error', { allowEmptyCatch: true }],
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-misused-promises': 'error',
+      'no-empty': ['error', { allowEmptyCatch: false }],
     },
   },
   // 未登记在历史清单中的文件：三条治理规则全部硬拦截。

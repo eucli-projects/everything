@@ -41,8 +41,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: '^1.22.0'
-          cache-dependency-path: '**/go.sum'
+          go-version-file: .dev-tools/go.mod
+          cache-dependency-path: backend-go/go.sum
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -69,7 +69,7 @@ jobs:
         run: go -C backend-go test -count=1 ./...
 
       - name: Run Rust unit tests
-        run: node .dev-tools/general-verification-tools/verify-static-lint/run.mjs --rust-test
+        run: node .dev-tools/general-verification-tools/verify-app-lint/run.mjs --rust-test
 
       - name: Build and package Windows app
         shell: bash

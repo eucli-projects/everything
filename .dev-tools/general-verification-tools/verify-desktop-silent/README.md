@@ -2,7 +2,7 @@
 
 # verify-desktop-silent：完整静默实机档验收
 
-通过仓内 `.dev-tools/common/localinst` 在临时隔离目录复制一份独立桌面应用，以 CLI 参数（`--instance` / `--data-dir` / `--cdp-port` / `--fw-launched --fw-action hide`）静默启动真实 Tauri 客户端与 WebView2 远程调试端口，使用零外部依赖原生 CDP 完成 Win32 静默隐藏窗口、进程级 WebView2 隔离、运行时断言与退出后回收的硬验收。
+通过仓内 `.dev-tools/common/node-cdp` 在临时隔离目录复制一份独立桌面应用，以 CLI 参数（`--instance` / `--data-dir` / `--cdp-port` / `--fw-launched --fw-action hide`）静默启动真实 Tauri 客户端与 WebView2 远程调试端口，使用零外部依赖原生 CDP 完成 Win32 静默隐藏窗口、进程级 WebView2 隔离、运行时断言与退出后回收的硬验收。
 
 ## 用法
 

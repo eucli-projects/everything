@@ -1,4 +1,3 @@
-import * as React from 'react'
 import { formatResultSize } from '../format'
 import { nextSearchLayout } from '../searchPreferences'
 import { pageOffsets } from '../search/searchSession'

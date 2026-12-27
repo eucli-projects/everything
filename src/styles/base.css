@@ -1,0 +1,107 @@
+:root {
+  color: #111827;
+  background: #f6f7f9;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  overflow: hidden;
+  background: #f6f7f9;
+}
+
+.everything-app,
+.everything-app * {
+  box-sizing: border-box;
+}
+
+.everything-app {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-muted: #f2f4f7;
+  --surface-subtle: #fafbfc;
+  --line: #dfe3ea;
+  --line-strong: #c9d0db;
+  --text: #111827;
+  --text-muted: #64748b;
+  --accent: #2563eb;
+  --accent-strong: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --success: #047857;
+  --success-soft: #ecfdf5;
+  --danger: #be123c;
+  --danger-soft: #fff1f2;
+  --warning: #92400e;
+  --warning-soft: #fffbeb;
+  --soft-shadow: 0 18px 48px rgba(15, 23, 42, 0.08);
+  --lift-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  background: var(--bg);
+  font-family: Inter, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+.everything-app button,
+.everything-app input {
+  font: inherit;
+}
+
+.everything-app button {
+  all: unset;
+  appearance: none;
+  box-sizing: border-box;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 7px 11px;
+  color: var(--text);
+  background: var(--surface);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.everything-app * {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.48) transparent;
+}
+
+.everything-app *::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.everything-app *::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.everything-app *::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.44);
+}
+
+.everything-app *::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 85, 105, 0.62);
+}
+
+.everything-app button:hover:not(:disabled),
+.everything-app button:focus-visible:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.everything-app button:focus-visible {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.everything-app button:disabled {

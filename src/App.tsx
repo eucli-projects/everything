@@ -462,8 +462,8 @@ export function App() {
             onPickIndexFolder={pickFolder}
             onApplyIndex={applyIndex}
             onQueryIndexStats={queryIndexStats}
-            onEnableGlobal={enableGlobal}
-            onRestartRuntime={restartRuntime}
+            onEnableGlobal={() => void enableGlobal()}
+            onRestartRuntime={() => void restartRuntime()}
             onSearchLimitChange={updateSearchLimit}
             onSaveAccessPort={saveAccessPort}
             onCreateAccessKey={createAccessKey}
@@ -491,7 +491,7 @@ export function App() {
         busy={Boolean(operation?.key === 'globalSetup')}
         clientReady={Boolean(client)}
         error={error}
-        onAuthorize={enableGlobal}
+        onAuthorize={() => void enableGlobal()}
       />
     </main>
   )

@@ -16,6 +16,7 @@ linters:
     - misspell
     - nestif
     - gocognit
+    - depguard
     - forbidigo
 
   settings:
@@ -33,6 +34,17 @@ linters:
       min-complexity: 6
     gocognit:
       min-complexity: 35
+    depguard:
+      rules:
+        isolate-product-from-devtools:
+          list-mode: lax
+          files:
+            - "$all"
+          deny:
+            - pkg: "everything-devtools"
+              desc: "产品侧车源码禁止导入 .dev-tools 开发治理包"
+            - pkg: "fast-window-everything-backend/.dev-tools"
+              desc: "产品侧车源码禁止导入 .dev-tools 路径"
     forbidigo:
       forbid:
         - pattern: '^time\.Sleep$'
@@ -46,9 +58,7 @@ linters:
           - nestif
           - forbidigo
           - errcheck
-      # Win32 GlobalLock 以 uintptr 返回进程内内存指针，转换为 unsafe.Pointer
-      # 是该平台调用的必要形态（已用 unsafe.Slice 包住长度）；仅对本文件豁免
-      # govet，其余文件仍按 unsafeptr 硬拦截。
-      - path: 'open_windows\.go$'
-        linters:
-          - govet
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

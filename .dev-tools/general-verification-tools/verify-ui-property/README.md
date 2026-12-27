@@ -2,7 +2,7 @@
 
 # verify-ui-property：界面级随机属性探索
 
-以固定种子的 Mulberry32 伪随机序列驱动无头 Chromium/Edge 原生 CDP，在仓内 `.dev-tools/common/localinst` 自隔离会话内对真实页面连续执行多步安全交互，并在每步之后校验硬不变量。同一颗种子与同样的步数必然产生同样的动作轨迹，失败可以精确复现。
+以固定种子的 Mulberry32 伪随机序列驱动无头 Chromium/Edge 原生 CDP，在仓内 `.dev-tools/common/node-cdp` 自隔离会话内对真实页面连续执行多步安全交互，并在每步之后校验硬不变量。同一颗种子与同样的步数必然产生同样的动作轨迹，失败可以精确复现。
 
 ## 用法
 

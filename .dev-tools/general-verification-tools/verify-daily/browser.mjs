@@ -12,7 +12,7 @@ import {
   samePath,
   setViewport,
   waitForPageTarget,
-} from '../../common/localinst/index.mjs'
+} from '../../common/node-cdp/index.mjs'
 import { verifySearchPage } from './scenarios.mjs'
 
 const {
@@ -31,8 +31,10 @@ const record = name => {
   console.log(`[daily] ${name}`)
 }
 
+const DEV_ENDPOINT_POLL_TIMEOUT_MS = 4_000
+
 async function verify() {
-  const response = await fetch(`${url}__everything_dev_endpoint`, { signal: AbortSignal.timeout(4000), redirect: 'error' })
+  const response = await fetch(`${url}__everything_dev_endpoint`, { signal: AbortSignal.timeout(DEV_ENDPOINT_POLL_TIMEOUT_MS), redirect: 'error' })
   assert.equal(response.status, 200)
   assert.match(response.headers.get('cache-control') || '', /no-store/)
   const bridge = await response.json()

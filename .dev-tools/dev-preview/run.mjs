@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { samePath } from '../common/localinst/index.mjs'
+import { samePath } from '../common/node-cdp/index.mjs'
 import { CliUsageError, USAGE_TEXT, parseArgs } from './args.mjs'
 import { runDevPreview } from './runner.mjs'
 

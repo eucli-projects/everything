@@ -5,7 +5,7 @@ import {
   pressKey,
   reload,
   waitForCondition,
-} from '../../common/localinst/index.mjs'
+} from '../../common/node-cdp/index.mjs'
 
 const alpha = Array.from({ length: 47 }, (_, i) => `fwalpha-${String(i).padStart(3, '0')}.txt`)
 
