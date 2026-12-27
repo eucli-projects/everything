@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"runtime"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -27,6 +28,7 @@ var (
 	globalFree               = kernel32.NewProc("GlobalFree")
 	globalLock               = kernel32.NewProc("GlobalLock")
 	globalUnlock             = kernel32.NewProc("GlobalUnlock")
+	rtlMoveMemory            = kernel32.NewProc("RtlMoveMemory")
 	openClipboard            = user32.NewProc("OpenClipboard")
 	closeClipboard           = user32.NewProc("CloseClipboard")
 	emptyClipboard           = user32.NewProc("EmptyClipboard")
@@ -153,7 +155,8 @@ func globalMemory(payload []byte) (uintptr, error) {
 		freeGlobalMemory(handle)
 		return 0, win32CallError("lock clipboard memory failed", callErr)
 	}
-	copy(unsafe.Slice((*byte)(unsafe.Pointer(ptr)), len(payload)), payload)
+	_, _, _ = rtlMoveMemory.Call(ptr, uintptr(unsafe.Pointer(&payload[0])), uintptr(len(payload)))
+	runtime.KeepAlive(payload)
 	_, _, _ = globalUnlock.Call(handle)
 	return handle, nil
 }

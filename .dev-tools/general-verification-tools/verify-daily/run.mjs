@@ -4,14 +4,16 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   createSession,
   reserveLoopbackPort,
   waitForCondition,
   waitForPortClosed,
-} from '../../common/localinst/index.mjs'
+} from '../../common/node-cdp/index.mjs'
 import { prepareWebRoot } from './workspace.mjs'
+
+const DEV_ENDPOINT_POLL_TIMEOUT_MS = 4_000
 
 const repo = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)))
 const harnessScript = path.join(repo, 'scripts', 'dev-web-harness.mjs')
@@ -83,10 +85,16 @@ async function checkCleanup(session) {
   }
 }
 
-async function main() {
+export function parseArgs(argv = []) {
+  if (argv.length === 0) return { integrationOnly: false }
+  if (argv.length === 1 && argv[0] === '--integration-only') return { integrationOnly: true }
+  throw new Error(`仅支持 --integration-only，收到未知参数：${argv.join(' ')}`)
+}
+
+async function main(argv = process.argv.slice(2)) {
   assert.ok(process.platform === 'win32' && process.arch === 'x64', '需要 Windows x64 和已就绪的项目开发依赖')
-  const args = process.argv.slice(2)
-  assert.ok(args.length === 0 || (args.length === 1 && args[0] === '--integration-only'), '仅支持 --integration-only')
+  const { integrationOnly } = parseArgs(argv)
+  const args = integrationOnly ? ['--integration-only'] : []
 
   const start = performance.now()
   const session = createSession('everything-daily', { repoRoot: repo })
@@ -133,7 +141,7 @@ async function main() {
         try {
           const response = await fetch(`http://127.0.0.1:${webPort}/__everything_dev_endpoint`, {
             cache: 'no-store',
-            signal: AbortSignal.timeout(4_000),
+            signal: AbortSignal.timeout(DEV_ENDPOINT_POLL_TIMEOUT_MS),
           })
           return response.ok && existsSync(servicesFile)
         } catch {
@@ -186,7 +194,13 @@ async function main() {
   }
 }
 
-main().catch(error => {
-  console.error(`[daily] FAIL ${error.message}`)
-  process.exitCode = 1
-})
+const isDirectRun =
+  process.argv[1] !== undefined &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+
+if (isDirectRun) {
+  main().catch(error => {
+    console.error(`[daily] FAIL ${error.message}`)
+    process.exitCode = 1
+  })
+}

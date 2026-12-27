@@ -2,7 +2,7 @@
 
 # verify-ui-light：轻量快检档界面自动化验收
 
-通过仓内 `.dev-tools/common/localinst` 自隔离会话托管 Go 侧车与 Vite 开发服务器，用无头 Chromium/Edge 原生 CDP 驱动真实页面完成核心交互与持久化回环。所有运行数据只落在临时隔离目录，零桌面弹窗、零哨兵越界、零源码工作区污染。
+通过仓内 `.dev-tools/common/node-cdp` 自隔离会话托管 Go 侧车与 Vite 开发服务器，用无头 Chromium/Edge 原生 CDP 驱动真实页面完成核心交互与持久化回环。所有运行数据只落在临时隔离目录，零桌面弹窗、零哨兵越界、零源码工作区污染。
 
 ## 用法
 

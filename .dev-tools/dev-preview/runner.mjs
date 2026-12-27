@@ -16,7 +16,7 @@ import {
   terminateProcessTree,
   waitForCondition,
   waitForPortClosed,
-} from '../common/localinst/index.mjs'
+} from '../common/node-cdp/index.mjs'
 import { DEFAULT_SCHEMA_SUBDIR, withSchemaGuard } from './schema-guard.mjs'
 
 const APP_NAME = 'everything'

@@ -12,7 +12,7 @@ pnpm run test:daily
 
 ## 运行条件
 
-需要 Windows x64、Node.js 22 或更新版本、Go、Git、已安装的项目开发依赖和本地 Chromium/Edge（通过仓内 `.dev-tools/common/localinst` 原生 CDP 驱动，无需任何外部平台服务或浏览器测试 SDK）。独立工作树缺少 `node_modules` 时，直接运行 Node 入口可复用锁文件、依赖声明与包管理器版本一致的主工作树依赖；业务源码来自当前工作树。
+需要 Windows x64、Node.js 22 或更新版本、Go、Git、已安装的项目开发依赖和本地 Chromium/Edge（通过仓内 `.dev-tools/common/node-cdp` 原生 CDP 驱动，无需任何外部平台服务或浏览器测试 SDK）。独立工作树缺少 `node_modules` 时，直接运行 Node 入口可复用锁文件、依赖声明与包管理器版本一致的主工作树依赖；业务源码来自当前工作树。
 
 ## 验收与边界
 

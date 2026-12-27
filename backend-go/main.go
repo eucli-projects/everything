@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -31,6 +32,10 @@ func run() error {
 	sanitizeProcessWebViewEnv()
 	cfg, err := parseRuntimeConfig(os.Args[1:], os.LookupEnv)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Println("usage: everything-backend -data-dir <dir> -package-dir <dir> -token <token> [-port <0|1024-65535>] [-channel <dev|release>] [-instance <name>]")
+			return nil
+		}
 		return err
 	}
 

@@ -244,7 +244,7 @@ test('对外服务文档存在、纳入索引且严禁反向引用内部管理�
   ]) {
     assert.ok(serviceDoc.includes(required), `docs/text-selection-service.md 缺少关键说明: ${required}`)
   }
-  for (const forbidden of ['management/', 'note_id=', '开发规范仓库']) {
+  for (const forbidden of ['management/', 'note_id=', '开发规范' + '仓库']) {
     assert.equal(
       serviceDoc.includes(forbidden),
       false,

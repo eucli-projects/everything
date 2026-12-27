@@ -46,20 +46,20 @@ pnpm test
 pnpm run smoke:runtime:dev
 ```
 
-本地与云端共享同一套基于仓根 `eucli-run.json` 的动作清单，既可以通过 `eucli-run` 调用，也可以直接通过仓库内置的零依赖动作执行器运行：
+本地与云端共享同一套基于仓根 `eucli-run.json` 的动作清单，既可以通过 `eucli-run` 调用，也可以直接通过仓内纯 Go 动作执行器运行：
 
 | 命令 | 用途 |
 | --- | --- |
-| `node scripts/run-eucli-actions.mjs --list` | 查看全部可用动作名 |
-| `node scripts/run-eucli-actions.mjs verify-static` | 静态门禁：TS/ESLint/Go Lint/Clippy + 密钥扫描 + 文档一跳门禁 + 版本一致性 + vendor 校验 |
-| `node scripts/run-eucli-actions.mjs verify-unit` | 全量单测与属性测试（脚本、前端、Go、Rust、密钥扫描、文档体检、测试数据、`localinst`、`ci-route` 与 `dev-preview` 自测） |
-| `node scripts/run-eucli-actions.mjs dev-preview` | 一键拉起零污染本地隔离桌面预览实例（详情见 [.dev-tools/dev-preview/README.md](../.dev-tools/dev-preview/README.md)） |
-| `node scripts/run-eucli-actions.mjs package` | 正式编译并装配 Windows 商店基础成品包（zip） |
-| `node scripts/run-eucli-actions.mjs verify-instances` | 默认路由到云端 CI 执行 Windows 自隔离实机验收（未提交/未推送时拦截并提示） |
-| `node scripts/run-eucli-actions.mjs verify-instances-local` | 本机兜底：Windows 自隔离实机验收（双实例自检、测试数据真机、界面快检与静默桌面实机） |
-| `node scripts/run-eucli-actions.mjs ci-status` | 查看近期云端 CI 运行列表（`gh run list --limit 5`） |
-| `node scripts/run-eucli-actions.mjs ci-watch` | 30 秒间隔监控云端 CI 并透传结果码（`gh run watch --interval 30 --exit-status`） |
-| `eucli-run run everything verify-fast` | 本地快速闭环：静态检查 + 属性单测 + 轻量界面验收 |
+| `go -C .dev-tools run ./cmd/run-actions --root .. --list` | 查看全部可用动作名 |
+| `go -C .dev-tools run ./cmd/run-actions --root .. verify-static` | 静态门禁：Go/TS/ESLint/Clippy + 密钥扫描 + 文档一跳门禁 + SSOT/Lint/超时基线 + 测试体系元自检 + 版本与 vendor 校验 |
+| `go -C .dev-tools run ./cmd/run-actions --root .. verify-unit` | 全量单测与属性测试（`.dev-tools` Go、Go 侧车、Rust、构建脚本、前端单测/属性测试与全部 Node 验证插件自测） |
+| `go -C .dev-tools run ./cmd/run-actions --root .. verify-fast` | 本地快速闭环：`verify-static` + `verify-unit` |
+| `go -C .dev-tools run ./cmd/run-actions --root .. dev-preview` | 一键拉起零污染本地隔离桌面预览实例（详情见 [.dev-tools/dev-preview/README.md](../.dev-tools/dev-preview/README.md)） |
+| `go -C .dev-tools run ./cmd/run-actions --root .. package` | 正式编译并装配 Windows 商店基础成品包（zip） |
+| `go -C .dev-tools run ./cmd/run-actions --root .. verify-instances` | 默认路由到云端 CI 执行 Windows 自隔离实机验收（未提交/未推送时拦截并提示） |
+| `go -C .dev-tools run ./cmd/run-actions --root .. verify-instances-local` | 本机兜底：Go 底座自检 + 占位检查 + Windows 自隔离真机验收（双实例、测试数据、界面快检与静默桌面实机） |
+| `go -C .dev-tools run ./cmd/run-actions --root .. ci-status` | 查看近期云端 CI 运行列表（`gh run list --limit 5`） |
+| `go -C .dev-tools run ./cmd/run-actions --root .. ci-watch` | 30 秒间隔监控云端 CI 并透传结果码（`gh run watch --interval 30 --exit-status`） |
 | `eucli-run run everything verify-all` | 默认路由到云端 CI 执行整仓全量验收（复用已有结果或按 30 秒间隔接管） |
 | `eucli-run run everything verify-all-local` | 本机兜底：整仓全量验收（静态 + 全部单测 + `verify-instances-local` + 搜索联调） |
 | `eucli-run run everything testdata-list` | 查看测试数据生成器预设与主题清单 |
@@ -69,16 +69,16 @@ pnpm run smoke:runtime:dev
 - [开发工具入口](../.dev-tools/README.md)
 - [本地隔离预览启动器](../.dev-tools/dev-preview/README.md)
 - [自隔离与原生 CDP 共享底座](../.dev-tools/common/README.md)
-- [默认云端 CI 路由器](../.dev-tools/ci-route/README.md)
-- [长期验证原子](../.dev-tools/general-verification-tools/README.md)
-- [测试数据生成器](../.dev-tools/eucli-testdata/README.md)
+- [默认云端 CI 路由器](../.dev-tools/cmd/ci-route/README.md)
+- [应用验证插件](../.dev-tools/general-verification-tools/README.md)
+- [应用测试数据生成器](../.dev-tools/eucli-testdata/README.md)
 
 ## Windows 云端 CI 与分支协作流
 
-仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions `windows-latest` 上运行薄外壳云端验证（直接调用 `node scripts/run-eucli-actions.mjs`）：
+仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions `windows-latest` 上运行薄外壳云端验证（直接调用 `go -C .dev-tools run ./cmd/run-actions --root ..`）：
 
-- **云端自动执行**：`verify-static`（三语言静态检查、密钥扫描、文档一跳门禁、版本校验、vendor 校验）→ `verify-unit`（全量单测与属性测试，含 `atom-test-doc-check`、`localinst`、`verify-isolation` 与 `ci-route` 单测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances-local`（`runner.os == 'Windows'`，执行 Windows 自隔离实机组合：`verify-isolation` + `verify-testdata` + `verify-ui-light` + `verify-ui-property` + `verify-desktop-silent`，避免触发 `ci-route` 防递归守卫）→ 上传 14 天构建产物 `everything-windows`。同时由独立轻量工作流 [`.github/workflows/doc-check.yml`](../.github/workflows/doc-check.yml) 调用 `eucli-doc-manager` 共享可复用工作流在十余秒内完成严格文档体检（纯 `**/*.md` 文档变更自动跳过重型 `ci.yml`）。
-- **按需专项**：依赖原生便携 Everything 引擎小样本索引的 `atom-search-integration` / `pnpm run test:daily` 通过仓内 `localinst` 随时可本地独立运行。
+- **云端自动执行**：`verify-static`（Go/TS/Rust 静态检查、密钥扫描、文档一跳门禁、SSOT/Lint/超时基线、测试体系元自检、版本与 vendor 校验）→ `verify-unit`（`.dev-tools`、Go 侧车、Rust、脚本、前端单测/属性测试与全部应用插件自测）→ `package`（Windows 正式编译、元数据核验与成品 zip 打包）→ `verify-instances-local`（`runner.os == 'Windows'`，执行 Go 底座自检、占位检查与 Windows 自隔离实机组合：`verify-app-isolation` + `verify-app-testdata` + `verify-ui-light` + `verify-ui-property` + `verify-desktop-silent`，避免触发 `ci-route` 防递归守卫）→ 上传 14 天构建产物 `everything-windows`。同时由独立轻量工作流 [`.github/workflows/doc-check.yml`](../.github/workflows/doc-check.yml) 调用 `eucli-doc-manager` 共享可复用工作流在十余秒内完成严格文档体检（纯 `**/*.md` 文档变更自动跳过重型 `ci.yml`）。
+- **按需专项**：依赖原生便携 Everything 引擎小样本索引的 `atom-search-integration` / `pnpm run test:daily` 通过仓内 `node-cdp` 随时可本地独立运行。
 
 推荐日常协作流程：
 
@@ -88,16 +88,15 @@ git switch main
 git pull --ff-only
 git switch -c feat/your-feature
 
-# 2. 本地改完后推分支，自动触发云端 Windows CI 全检与打包
-#    推送 feat/**、fix/**、chore/**、ci/** 会自动触发工作流
+# 2. 本地改完后推分支并提 PR，由云端 Windows CI 执行全检与打包
 git push -u origin feat/your-feature
-node scripts/run-eucli-actions.mjs ci-status    # 等价于 gh run list --limit 5
-gh run watch --interval 30 --exit-status        # 也可通过 node scripts/run-eucli-actions.mjs ci-watch 调用
+go -C .dev-tools run ./cmd/run-actions --root .. ci-status
+gh run watch --interval 30 --exit-status
 
-# 3. 确认云端全绿后发起 PR 合入 main 并删除分支
+# 3. 确认云端全绿后经确认合入 main 并删除分支
 gh pr create --base main --head feat/your-feature
 ```
 
 <!-- edm-dep: package.json @ 03303bcfe01f -->
 <!-- edm-dep: fw-app.json @ 92634ecd6e99 -->
-<!-- edm-dep: eucli-run.json @ 5d5be2b89f21 -->
+<!-- edm-dep: eucli-run.json @ 27f93c213eeb -->

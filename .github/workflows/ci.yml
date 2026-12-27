@@ -43,8 +43,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: '^1.22.0'
-          cache-dependency-path: '**/go.sum'
+          go-version-file: .dev-tools/go.mod
+          cache-dependency-path: backend-go/go.sum
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -63,19 +63,32 @@ jobs:
           version: latest
           install-only: true
 
-      - name: Install gitleaks (Windows)
+      - name: Install verified gitleaks (Windows)
         shell: pwsh
+        env:
+          GITLEAKS_VERSION: 8.30.1
         run: |
           $ErrorActionPreference = "Stop"
+          $tmp = Join-Path $env:RUNNER_TEMP "gitleaks-install"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $ver = $env:GITLEAKS_VERSION
+          $archive = "gitleaks_${ver}_windows_x64.zip"
+          $base = "https://github.com/gitleaks/gitleaks/releases/download/v${ver}"
+          Invoke-WebRequest -Uri "$base/$archive" -OutFile (Join-Path $tmp $archive)
+          Invoke-WebRequest -Uri "$base/gitleaks_${ver}_checksums.txt" -OutFile (Join-Path $tmp "checksums.txt")
+          $line = Get-Content (Join-Path $tmp "checksums.txt") | Where-Object { $_ -match "\s+\*?$archive$" } | Select-Object -First 1
+          if (-not $line) { throw "Missing checksum for $archive" }
+          $expected = ($line -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $tmp $archive)).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "Checksum mismatch for $archive" }
+          Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath $tmp -Force
           $dest = Join-Path $env:RUNNER_TEMP "gitleaks"
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          $zip = Join-Path $env:RUNNER_TEMP "gitleaks.zip"
-          Invoke-WebRequest -Uri "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip" -OutFile $zip
-          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          Copy-Item -Path (Join-Path $tmp "gitleaks.exe") -Destination (Join-Path $dest "gitleaks.exe") -Force
           Add-Content -Path $env:GITHUB_PATH -Value $dest
           & (Join-Path $dest "gitleaks.exe") version
 
-      - name: Install edm (Windows)
+      - name: Install verified edm (Windows)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -101,17 +114,17 @@ jobs:
         run: go -C backend-go mod download
 
       - name: Static checks (verify-static)
-        run: node scripts/run-eucli-actions.mjs verify-static
+        run: go -C .dev-tools run ./cmd/run-actions --root .. verify-static
 
       - name: Unit & property tests (verify-unit)
-        run: node scripts/run-eucli-actions.mjs verify-unit
+        run: go -C .dev-tools run ./cmd/run-actions --root .. verify-unit
 
       - name: Build & package Windows release artifact
-        run: node scripts/run-eucli-actions.mjs package
+        run: go -C .dev-tools run ./cmd/run-actions --root .. package
 
       - name: Real-instance verification (Windows)
         if: runner.os == 'Windows'
-        run: node scripts/run-eucli-actions.mjs verify-instances-local
+        run: go -C .dev-tools run ./cmd/run-actions --root .. verify-instances-local
 
       - name: Upload Windows release package artifact
         uses: actions/upload-artifact@v7

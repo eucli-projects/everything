@@ -6,7 +6,7 @@ import path from 'node:path'
 import process from 'node:process'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { isPortListening, terminateProcessTree } from '../../common/localinst/index.mjs'
+import { isPortListening, terminateProcessTree } from '../../common/node-cdp/index.mjs'
 import {
   CliUsageError,
   DEFAULT_PRESET,

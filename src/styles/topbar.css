@@ -1,0 +1,179 @@
+.everything-topbar {
+  min-height: 44px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  user-select: none;
+  color: var(--text);
+  background: #ffffff;
+  backdrop-filter: blur(12px);
+}
+
+.everything-icon-button {
+  width: 34px;
+  height: 34px;
+  min-height: 34px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  color: rgba(15, 23, 42, 0.72) !important;
+  background: transparent !important;
+}
+
+.everything-icon-button:hover:not(:disabled),
+.everything-icon-button:focus-visible:not(:disabled),
+.everything-icon-button.is-active {
+  color: var(--accent-strong) !important;
+  background: var(--accent-soft) !important;
+}
+
+.everything-topbar-spacer {
+  flex: 1;
+  min-width: 10px;
+}
+
+.everything-topbar-search {
+  flex: 1 1 auto;
+  max-width: 760px;
+  min-width: 0;
+  margin: 0 clamp(8px, 4vw, 72px);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.everything-topbar-search-field {
+  min-width: 0;
+  flex: 1 1 auto;
+  min-height: 34px;
+  border-radius: 999px;
+  padding: 0 5px 0 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px;
+  align-items: center;
+  background: #f8fafc;
+}
+
+.everything-topbar-search-field:focus-within {
+  background: #ffffff;
+}
+
+.everything-topbar-search input {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 34px;
+  padding: 0;
+  color: var(--text);
+  background: transparent;
+}
+
+.everything-topbar-search input:disabled {
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.everything-topbar-search-field:has(input:disabled) {
+  background: #eef1f5;
+}
+
+.everything-search-clear-button {
+  width: 24px;
+  height: 24px;
+  min-height: 24px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  color: rgba(100, 116, 139, 0.9) !important;
+  background: transparent !important;
+  justify-self: center;
+}
+
+.everything-search-clear-button:hover:not(:disabled),
+.everything-search-clear-button:focus-visible:not(:disabled) {
+  color: #0f172a !important;
+  background: rgba(15, 23, 42, 0.08) !important;
+}
+
+.everything-scope-picker-button {
+  width: 34px;
+  height: 34px;
+  min-height: 34px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  flex: 0 0 auto;
+  color: rgba(15, 23, 42, 0.72) !important;
+  background: var(--surface-muted) !important;
+}
+
+.everything-scope-picker-button:hover:not(:disabled),
+.everything-scope-picker-button:focus-visible:not(:disabled) {
+  color: var(--accent-strong) !important;
+  background: var(--accent-soft) !important;
+}
+
+.everything-scope-chip {
+  min-width: 0;
+  max-width: min(320px, 36vw);
+  min-height: 34px;
+  border-radius: 999px;
+  padding: 0 4px 0 11px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 26px;
+  align-items: center;
+  flex: 0 1 auto;
+  color: #334155;
+  background: var(--surface-muted);
+}
+
+.everything-scope-chip-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.everything-scope-clear-button {
+  width: 24px;
+  height: 24px;
+  min-height: 24px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  color: rgba(100, 116, 139, 0.92) !important;
+  background: transparent !important;
+}
+
+.everything-scope-clear-button:hover:not(:disabled),
+.everything-scope-clear-button:focus-visible:not(:disabled) {
+  color: #0f172a !important;
+  background: rgba(15, 23, 42, 0.08) !important;
+}
+
+.everything-window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+.everything-window-controls button {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  background: transparent;
+  font-size: 13px;
+}
+
+.everything-window-controls button:hover:not(:disabled),
+.everything-window-controls button:focus-visible:not(:disabled) {
+  background: #eef1f5;
+}
+
+.everything-window-controls .everything-window-close:hover:not(:disabled),
+.everything-window-controls .everything-window-close:focus-visible:not(:disabled) {
+  color: #ffffff;
+  background: #dc2626;
+}
