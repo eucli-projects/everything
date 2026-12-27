@@ -105,3 +105,7 @@ body {
 }
 
 .everything-app button:disabled {
+  cursor: not-allowed;
+  color: #94a3b8;
+  background: #eef1f5;
+}
