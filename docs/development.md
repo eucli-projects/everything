@@ -97,6 +97,6 @@ gh run watch --interval 30 --exit-status
 gh pr create --base main --head feat/your-feature
 ```
 
-<!-- edm-dep: package.json @ 03303bcfe01f -->
+<!-- edm-dep: package.json @ 273c70432d7d -->
 <!-- edm-dep: fw-app.json @ 92634ecd6e99 -->
 <!-- edm-dep: eucli-run.json @ 1b3344f81ed1 -->
