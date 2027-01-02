@@ -57,6 +57,7 @@ Desktop.ini
 # ---------- 临时工作区 ----------
 .tmp/
 .worktrees/
+.ci-logs/
 
 # ---------- 本地启动配置（由 launch/launch.example.json 复制或开分支时生成）----------
 launch/launch.local.json

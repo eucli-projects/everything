@@ -2,7 +2,7 @@
 
 # general-verification-tools：应用栈与原生 CDP 验证插件
 
-本目录存放 `everything` 专属的插件式验证原子（与 `.dev-tools/cmd/` 中的纯 Go `eucli-test-base@0.8.0` 通用底座互补）。全部插件通过仓内 [`.dev-tools/common/node-cdp`](../common/README.md) 自隔离会话与零依赖原生 CDP 独立运行，每颗原子自带离线单测，并统一通过仓根 `eucli-run.json` 编排。
+本目录存放 `everything` 专属的插件式验证原子（与 `.dev-tools/cmd/` 中的纯 Go `eucli-test-base` 通用底座互补，模板版本见 `eucli-templates.json`）。全部插件通过仓内 [`.dev-tools/common/node-cdp`](../common/README.md) 自隔离会话与零依赖原生 CDP 独立运行，每颗原子自带离线单测，并统一通过仓根 `eucli-run.json` 编排。
 
 ## 插件原子清单
 
