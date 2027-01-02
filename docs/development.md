@@ -51,7 +51,7 @@ pnpm run smoke:runtime:dev
 | 命令 | 用途 |
 | --- | --- |
 | `go -C .dev-tools run ./cmd/run-actions --root .. --list` | 查看全部可用动作名 |
-| `go -C .dev-tools run ./cmd/run-actions --root .. verify-static` | 静态门禁：Go/TS/ESLint/Clippy + 密钥扫描 + 文档一跳门禁 + SSOT/Lint/超时基线 + 测试体系元自检 + 版本与 vendor 校验 |
+| `go -C .dev-tools run ./cmd/run-actions --root .. verify-static` | 静态门禁：先并行跑只读门禁 `verify-static-readonly`（Go 静态检查 + 密钥扫描 + 文档一跳门禁 + SSOT/Lint/超时基线 + `verify-testdata --static` + 测试体系元自检 + 版本与 vendor 校验），再串行跑 `atom-app-lint`（TS/ESLint/Clippy） |
 | `go -C .dev-tools run ./cmd/run-actions --root .. verify-unit` | 全量单测与属性测试（`.dev-tools` Go、Go 侧车、Rust、构建脚本、前端单测/属性测试与全部 Node 验证插件自测） |
 | `go -C .dev-tools run ./cmd/run-actions --root .. verify-fast` | 本地快速闭环：`verify-static` + `verify-unit` |
 | `go -C .dev-tools run ./cmd/run-actions --root .. dev-preview` | 一键拉起零污染本地隔离桌面预览实例（详情见 [.dev-tools/dev-preview/README.md](../.dev-tools/dev-preview/README.md)） |
@@ -60,6 +60,7 @@ pnpm run smoke:runtime:dev
 | `go -C .dev-tools run ./cmd/run-actions --root .. verify-instances-local` | 本机兜底：Go 底座自检 + 占位检查 + Windows 自隔离真机验收（双实例、测试数据、界面快检与静默桌面实机） |
 | `go -C .dev-tools run ./cmd/run-actions --root .. ci-status` | 查看近期云端 CI 运行列表（`gh run list --limit 5`） |
 | `go -C .dev-tools run ./cmd/run-actions --root .. ci-watch` | 30 秒间隔监控云端 CI 并透传结果码（`gh run watch --interval 30 --exit-status`） |
+| `go -C .dev-tools run ./cmd/run-actions --root .. ci-logs-sync` | 增量同步最近 100 次云端测试与发版运行日志及耗时索引（自适应落点，详见 [`.dev-tools/cmd/ci-logs/README.md`](../.dev-tools/cmd/ci-logs/README.md)） |
 | `eucli-run run everything verify-all` | 默认路由到云端 CI 执行整仓全量验收（复用已有结果或按 30 秒间隔接管） |
 | `eucli-run run everything verify-all-local` | 本机兜底：整仓全量验收（静态 + 全部单测 + `verify-instances-local` + 搜索联调） |
 | `eucli-run run everything testdata-list` | 查看测试数据生成器预设与主题清单 |
@@ -70,6 +71,7 @@ pnpm run smoke:runtime:dev
 - [本地隔离预览启动器](../.dev-tools/dev-preview/README.md)
 - [自隔离与原生 CDP 共享底座](../.dev-tools/common/README.md)
 - [默认云端 CI 路由器](../.dev-tools/cmd/ci-route/README.md)
+- [云端日志滚动档案](../.dev-tools/cmd/ci-logs/README.md)
 - [应用验证插件](../.dev-tools/general-verification-tools/README.md)
 - [应用测试数据生成器](../.dev-tools/eucli-testdata/README.md)
 
@@ -99,4 +101,4 @@ gh pr create --base main --head feat/your-feature
 
 <!-- edm-dep: package.json @ 273c70432d7d -->
 <!-- edm-dep: fw-app.json @ 92634ecd6e99 -->
-<!-- edm-dep: eucli-run.json @ 1b3344f81ed1 -->
+<!-- edm-dep: eucli-run.json @ 721a3cea3dff -->
